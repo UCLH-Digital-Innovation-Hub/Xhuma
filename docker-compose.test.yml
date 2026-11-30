@@ -21,5 +21,5 @@ services:
     command: ["sh", "-c", "uv sync --locked && pytest"]
     volumes:
       - ./app:/code/app
-      # Use the repository's default exclusions, including live NIR evidence.
+      # Use the repository's default exclusions, including NIR evidence scenarios and helper tests.
       - ./pytest.ini:/code/pytest.ini:ro

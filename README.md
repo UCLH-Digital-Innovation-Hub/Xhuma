@@ -184,14 +184,15 @@ document is missing. It also reports additional sandbox documents. It prints
 document identifiers and byte counts; it does not save document contents. When running Python locally,
 export any optional `NIR_*` settings first; the client does not load `.env`.
 
-Offline NIR tests live alongside the ordinary tests in `app/tests` and run in
+NIR application tests live alongside the ordinary tests in `app/tests` and run in
 default CI/deployment collection. To run just these tests:
 
 ```bash
 uv run --locked pytest app/tests/test_nir_*.py
 ```
 
-Live questionnaire evidence remains opt-in under `app/tests/nir`; see the
+Evidence-generation helper tests and live questionnaire scenarios remain opt-in
+under `app/tests/nir`; see the
 [evidence instructions](app/tests/nir/README.md). For the data, SOAP and SAML
 model boundaries, see the [model guide](docs/nir_workflow.md#nir-models-and-serialization).
 

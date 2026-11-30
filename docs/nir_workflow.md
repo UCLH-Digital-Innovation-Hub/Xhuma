@@ -306,7 +306,7 @@ application using this client.
 | Existing GP Connect access controls or audit assumed to apply to NIR | The NIR consumer is independent of those routes and does not call their access or audit functions. Integrate authenticated user context, patient access checks and audit recording before clinical use. |
 | Published test data differs from the current sandbox | Require the full published reference addresses and report additional documents separately. Record discrepancies rather than replacing returned identifiers with expected values; sandbox documents can change. |
 | Receiving system cannot interpret a report, image or transfer syntax | Preserve the supplied MIME type and binary content. Verify document identity, supported DICOM transfer syntaxes, display and interpretation in the receiving system; successful retrieval alone does not demonstrate that support. |
-| Offline checks mistaken for live acceptance | Offline NIR tests run in default CI collection. Run the opt-in questionnaire suite separately for live sandbox evidence; neither mocked tests nor sandbox results establish INT or receiving-system acceptance. |
+| Offline checks mistaken for live acceptance | NIR application tests run in default CI collection. Run the opt-in questionnaire suite separately for live sandbox evidence; neither mocked tests nor sandbox results establish INT or receiving-system acceptance. |
 
 ## Validation
 
@@ -355,8 +355,8 @@ document with the same UID in another community from satisfying an expectation.
 | `app/soap/nir_models.py` | Represent document references, imaging requests and parsed responses. |
 | `app/soap/nir_queries.py` | Build SOAP envelopes and MTOM request wrappers. |
 | `app/soap/nir_responses.py` | Parse registry metadata, SOAP faults and document payloads. |
-| `app/tests/test_nir_*.py` | Run offline client, SOAP, integration and evidence-helper regressions in default collection. |
-| `app/tests/nir/` | Keep live questionnaire scenarios and evidence helpers separate from default test collection. |
+| `app/tests/test_nir_*.py` | Run client, SOAP, sandbox-checker and integration regressions in default collection. |
+| `app/tests/nir/` | Keep evidence-generation helpers, their tests and live questionnaire scenarios outside default collection. |
 
 ## NIR models and serialization
 
@@ -436,19 +436,20 @@ being reconstructed from the reduced reference models.
 
 ## Development tests
 
-Offline NIR tests live in `app/tests/test_nir_*.py` and run in default collection
+NIR application tests live in `app/tests/test_nir_*.py` and run in default collection
 alongside the existing application tests, including in CI and the Docker test
-service. They cover the client, SOAP builders/parsers, integrated routes and
-evidence helpers using mocked I/O and synthetic documents/certificates.
+service. They cover the client, SOAP builders/parsers, sandbox checker and
+integrated routes using mocked I/O and synthetic documents/certificates.
 
-Run just the offline NIR tests when working on the integration:
+Run just the NIR application tests when working on the integration:
 
 ```bash
 uv run --locked pytest app/tests/test_nir_*.py
 ```
 
 `pytest.ini` continues to exclude `app/tests/nir/`, which holds the live
-questionnaire scenarios and shared evidence helpers. Explicit conformance runs
+questionnaire scenarios, evidence-generation helpers and their offline tests.
+Run helper tests explicitly using the commands in the evidence notes. Conformance runs
 also require `NIR_RUN_CONFORMANCE=1`. The sandbox command above exercises the
 live NHS sandbox separately. Offline helper tests write only temporary test
 artefacts, not submission evidence.
@@ -742,8 +743,8 @@ malformed attachments. For workers, exercise process restarts, retries, slow
 receivers, disconnected clients, expired assertions and storage limits. Confirm
 that no outcome is recorded as complete when content or delivery is incomplete.
 
-Keep offline regressions in `app/tests/test_nir_*.py` so ordinary CI checks
-cover changes to the integration. Keep live evidence scenarios opt-in in
+Keep application regressions in `app/tests/test_nir_*.py` so ordinary CI checks
+cover changes to the integration. Keep evidence-helper tests and live scenarios opt-in in
 `app/tests/nir/`. Continue the existing GP Connect regression checks throughout
 integration, and agree the live acceptance checks needed before activation.
 

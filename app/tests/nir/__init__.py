@@ -1,1 +1,1 @@
-"""Opt-in live NIR conformance scenarios and shared evidence-generation helpers."""
+"""Opt-in NIR evidence scenarios, generation helpers and their tests."""

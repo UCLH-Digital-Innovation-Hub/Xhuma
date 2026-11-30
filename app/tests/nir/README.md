@@ -9,17 +9,24 @@ responses to another consumer do not demonstrate receiving requests from NIR.
 
 ## Scenario evidence
 
-This folder contains the opt-in live questionnaire scenarios and their evidence
-helpers (`evidence.py`, `imaging.py`, `saml_evidence.py`). `pytest.ini` excludes
-it from default collection. The offline tests of those helpers and the NIR
-client, SOAP builders/parsers and sandbox checker live in `app/tests/test_nir_*.py`
-and run with the ordinary unit tests. They use synthetic data or mocked I/O;
-any files they create are temporary test artefacts, not submission evidence.
+This folder contains the live questionnaire scenarios, their evidence-generation
+helpers (`evidence.py`, `imaging.py`, `saml_evidence.py`), and the offline tests of
+those helpers (`test_nir_evidence.py`, `test_nir_imaging.py`,
+`test_nir_saml_evidence.py`). `pytest.ini` excludes this evidence suite from default
+collection. Helper tests use synthetic data or mocked I/O and write temporary
+test artefacts, not submission evidence.
 
-Run all offline NIR tests with:
+Run the offline evidence-helper tests explicitly (no live sandbox access):
 
 ```bash
-uv run --locked pytest app/tests/test_nir_*.py
+uv run --locked python -m pytest app/tests/nir/test_nir_evidence.py app/tests/nir/test_nir_imaging.py app/tests/nir/test_nir_saml_evidence.py
+```
+
+Application client, SOAP, sandbox-checker and integration regressions remain in
+`app/tests/test_nir_*.py` and run with the ordinary unit tests:
+
+```bash
+uv run --locked python -m pytest app/tests/test_nir_*.py
 ```
 
 The opt-in application integration now handles incoming ITI-38 and ITI-39;
