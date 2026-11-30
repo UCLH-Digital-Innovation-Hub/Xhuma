@@ -1,7 +1,7 @@
 """Opt-in ITI-38 discovery and ITI-39 retrieval through GP Connect and NIR.
 
 The route supplies deployment config explicitly. Request context is constructed
-here from verified incoming SAML, before any cache or provider access. Keeping
+here using the shared GP Connect SAML parser, before any cache or provider access. Keeping
 the two source calls here makes their ordering, failure policy and audit boundary
 visible without introducing a provider framework.
 """
@@ -10,11 +10,9 @@ import asyncio
 import base64
 import hashlib
 import json
-import math
 import re
 from copy import deepcopy
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import dataclass, field, replace
 from uuid import uuid4
 from xml.etree.ElementTree import ParseError
 
@@ -26,11 +24,12 @@ from lxml import etree as ET
 
 from app.audit.audit import attempt_audit
 from app.audit.models import AuditOutcome
+from app.ccda.helpers import validateNHSnumber
 from app.gpconnect_stages.patient import validate_patient
 from app.gpconnect_stages.types import DiagnosticStep
 from app.nir.client import NIRClient
 from app.nir.config import NIRDiscoveryConfig
-from app.nir.security import NS, DiscoveryContext, parse_xml, sign_outgoing, verify_incoming
+from app.nir.security import NS, DiscoveryContext, parse_xml, read_context, sign_outgoing
 from app.redis_connect import redis_client
 
 from .faults import SoapFault
@@ -128,21 +127,7 @@ def check_nir_security(response: httpx.Response, context: DiscoveryContext) -> N
 
 
 async def check_patient_access(request: Request, context: DiscoveryContext) -> dict:
-    """A cache hit never bypasses patient restrictions or replay protection.
-
-    The replay key is scoped to issuer and MessageID, allowing the same
-    still-valid assertion on distinct transactions, as the Q23 journey does.
-    Redis errors propagate: lack of replay/access state cannot become success.
-    """
-    replay = hashlib.sha256(
-        (context.assertion.findtext("saml:Issuer", namespaces=NS) + "\0" + context.message_id).encode()
-    ).hexdigest()
-    ttl = max(1, math.ceil((context.expires_at - datetime.now(UTC)).total_seconds()))
-    accepted = await redis_client.set("nir:message:" + replay, "1", nx=True, ex=ttl)
-    if not accepted:
-        raise SoapFault(
-            "MessageID has already been used", subcode="wsse:FailedAuthentication", message_id=context.message_id
-        )
+    """Repeat the shared patient restriction checks, including on cache hits."""
     patient = await validate_patient(
         context.nhs_number,
         context.saml,
@@ -162,18 +147,17 @@ async def check_patient_access(request: Request, context: DiscoveryContext) -> d
 
 
 def retrieval_key(context: DiscoveryContext, document: NIRDocumentReference) -> str:
-    """Bind an advertised address to the verified caller and patient, with TTL.
+    """Bind an advertised address to the caller; its value records the patient.
 
     Hash the structured tuple so identifiers do not appear in Redis key names.
     The cached value is routing state only; every retrieval still runs preflight.
     """
     identity = [
-        context.assertion.findtext("saml:Subject/saml:NameID", namespaces=NS),
+        context.saml.subject_id,
         context.saml.organization_id,
-        context.nhs_number,
     ]
     address = [document.home_community_id, document.repository_unique_id, document.document_unique_id]
-    return "nir:document:" + hashlib.sha256(json.dumps(identity + address).encode()).hexdigest()
+    return "nir:document:v2:" + hashlib.sha256(json.dumps(identity + address).encode()).hexdigest()
 
 
 async def query_gp(context: DiscoveryContext, request: Request, patient: dict, timeout: float) -> SourceResult:
@@ -262,7 +246,7 @@ async def query_nir(context: DiscoveryContext, config: NIRDiscoveryConfig, query
 
 
 async def discover_documents(request: Request, content: bytes, config: NIRDiscoveryConfig) -> Response:
-    context = verify_incoming(content, config, ITI38_ACTION)
+    context = read_context(content)
     # Start with the existing, explicitly supported FindDocuments contract.
     # Reject unsupported filters instead of silently broadening the GP query.
     # The accepted query is copied intact to NIR; only addressing/security change.
@@ -287,17 +271,20 @@ async def discover_documents(request: Request, content: bytes, config: NIRDiscov
         )
     slots = adhoc.findall("rim:Slot", NS)
     values = {slot.get("name"): slot.xpath("rim:ValueList/rim:Value/text()", namespaces=NS) for slot in slots}
-    expected_patient = f"'{context.nhs_number}^^^&{NHS_NUMBER_ROOT}&ISO'"
     if (
         len(adhoc) != len(slots)
         or len(values) != len(slots)
         or set(values) != {"$XDSDocumentEntryPatientId", "$XDSDocumentEntryStatus"}
-        or values["$XDSDocumentEntryPatientId"] != [expected_patient]
+        or len(values["$XDSDocumentEntryPatientId"]) != 1
         or values["$XDSDocumentEntryStatus"] != ["('urn:oasis:names:tc:ebxml-regrep:StatusType:Approved')"]
     ):
-        raise SoapFault(
-            "Unsupported query filters or patient does not match signed resource-id", message_id=context.message_id
-        )
+        raise SoapFault("Unsupported query filters", message_id=context.message_id)
+    match = re.fullmatch(
+        r"'(\d{10})\^\^\^&" + re.escape(NHS_NUMBER_ROOT) + r"&ISO'", values["$XDSDocumentEntryPatientId"][0]
+    )
+    if match is None or not validateNHSnumber(match.group(1)):
+        raise SoapFault("Invalid NHS patient identifier", message_id=context.message_id)
+    context = replace(context, nhs_number=match.group(1))
     patient = await check_patient_access(request, context)
 
     # Both branches start after shared access checks, including on GP cache hits.
@@ -373,15 +360,15 @@ async def discover_documents(request: Request, content: bytes, config: NIRDiscov
 async def retrieve_documents(request: Request, content: bytes, config: NIRDiscoveryConfig) -> Response:
     """Route every requested address, preserving binary data in an MTOM reply.
 
-    A fresh incoming assertion is required for this request. We never reuse the
-    discovery request's token; its short-lived routing record is not authority.
+    Read caller context through the shared GP parser and resolve the patient
+    from cached documents/addresses before repeating patient access checks.
     """
     if request.headers.get("content-type", "").lower().startswith("multipart/"):
         try:
             content, _ = _unpack_mtom(content, request.headers["content-type"])
         except ValueError:
             raise SoapFault("Malformed MTOM request") from None
-    context = verify_incoming(content, config, ITI39_ACTION)
+    context = read_context(content)
     body = context.envelope.find("s:Body", NS)
     retrieval = body.find(f"{{{XDS_NS}}}RetrieveDocumentSetRequest")
     if len(body) != 1 or retrieval is None:
@@ -405,35 +392,38 @@ async def retrieve_documents(request: Request, content: bytes, config: NIRDiscov
         {(d.home_community_id, d.repository_unique_id, d.document_unique_id) for d in documents}
     ) != len(documents):
         raise SoapFault("Request 1 to 100 distinct document addresses", message_id=context.message_id)
-    await check_patient_access(request, context)
-
     local, external = [], []
+    patients = set()
     for document in documents:
         if document.home_community_id == f"urn:oid:{COMMUNITY_ID}" and document.repository_unique_id == REGISTRY_ID:
-            local.append(document)
+            stored, patient = await redis_client.hmget(
+                f"document:{document.document_unique_id}", "content", "nhs_number"
+            )
+            local.append((document, stored))
+            if stored is not None and not patient:
+                raise SoapFault("Cached document has no patient", message_id=context.message_id)
         else:
-            associated = await redis_client.get(retrieval_key(context, document))
-            if isinstance(associated, bytes):
-                associated = associated.decode()
-            if associated != context.nhs_number:
+            patient = await redis_client.get(retrieval_key(context, document))
+            if not patient:
                 raise SoapFault(
-                    "External document was not discovered for this caller and patient, or discovery expired",
+                    "External document was not discovered for this caller, or discovery expired",
                     subcode="wsse:FailedAuthentication",
                     message_id=context.message_id,
                 )
             external.append(document)
+        if patient:
+            patients.add(patient.decode() if isinstance(patient, bytes) else patient)
+    if len(patients) > 1:
+        raise SoapFault("Retrieve documents for one patient at a time", message_id=context.message_id)
+    if patients:
+        patient = patients.pop()
+        if not validateNHSnumber(patient):
+            raise SoapFault("Cached document has an invalid patient", message_id=context.message_id)
+        context = replace(context, nhs_number=patient)
+        await check_patient_access(request, context)
 
     results, errors = [], []
-    for document in local:
-        stored, patient = await redis_client.hmget(f"document:{document.document_unique_id}", "content", "nhs_number")
-        if isinstance(patient, bytes):
-            patient = patient.decode()
-        if stored is not None and patient != context.nhs_number:
-            raise SoapFault(
-                "Document patient does not match signed resource-id",
-                subcode="wsse:FailedAuthentication",
-                message_id=context.message_id,
-            )
+    for document, stored in local:
         if stored is None:
             errors.append(
                 registry_error("GP document is unavailable", document.home_community_id, "XDSDocumentUniqueIdError")

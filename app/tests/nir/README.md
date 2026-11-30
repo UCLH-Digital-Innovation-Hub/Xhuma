@@ -9,6 +9,19 @@ responses to another consumer do not demonstrate receiving requests from NIR.
 
 ## Scenario evidence
 
+This folder contains the opt-in live questionnaire scenarios and their evidence
+helpers (`evidence.py`, `imaging.py`, `saml_evidence.py`). `pytest.ini` excludes
+it from default collection. The offline tests of those helpers and the NIR
+client, SOAP builders/parsers and sandbox checker live in `app/tests/test_nir_*.py`
+and run with the ordinary unit tests. They use synthetic data or mocked I/O;
+any files they create are temporary test artefacts, not submission evidence.
+
+Run all offline NIR tests with:
+
+```bash
+uv run --locked pytest app/tests/test_nir_*.py
+```
+
 The opt-in application integration now handles incoming ITI-38 and ITI-39;
 its mocked route tests are in `app/tests/test_nir_integration.py` and run in
 default collection. Configuration and current query/retrieval limits are in

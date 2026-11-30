@@ -278,8 +278,7 @@ async def iti38(request: Request):
         body = await request.body()
         # The application lifespan owns this deployment switch. With NIR off,
         # the existing GP-only path below is unchanged and needs no NIR keys.
-        # The integrated path verifies the original XML before extracting claims;
-        # the legacy dictionary parser must not become its signature boundary.
+        # Both paths use the same inbound issuer and SAML attribute validation.
         nir_config = getattr(getattr(request.scope.get("app"), "state", None), "nir_discovery", None)
         if nir_config is not None:
             from .discovery import discover_documents

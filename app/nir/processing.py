@@ -8,7 +8,7 @@ from app.soap.nir_models import XDS_FAILURE_STATUS, XDS_SUCCESS_STATUS, NIRDocum
 
 # A combined result can contain useful documents and errors from another home.
 # Give that result an explicit partial status so callers can inspect both.
-XDS_PARTIAL_SUCCESS_STATUS = "urn:oasis:names:tc:ebxml-regrep:ResponseStatusType:PartialSuccess"
+XDS_PARTIAL_SUCCESS_STATUS = "urn:ihe:iti:2007:ResponseStatusType:PartialSuccess"
 
 
 def group_documents(documents: list[NIRDocumentReference]) -> list[list[NIRDocumentReference]]:

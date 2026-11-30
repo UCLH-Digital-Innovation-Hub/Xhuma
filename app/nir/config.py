@@ -20,6 +20,31 @@ NIR_BASE_URLS = {
 }
 
 
+def _required_setting(name: str) -> str:
+    """Read a resolved deployment value without including its contents in errors."""
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise ValueError(f"Missing NIR configuration: {name}")
+    if value.startswith("@Microsoft.KeyVault("):
+        raise ValueError(f"Unresolved Key Vault reference: {name}")
+    return value
+
+
+def _signing_material(name: str) -> bytes:
+    """Load PEM from one file or resolved secret; keep secret values in memory.
+
+    App Service supplies NIR_SIGNING_KEY and NIR_SIGNING_CERT
+    through Key Vault references. Mounted-file deployments use the corresponding
+    _PATH variables. Reject ambiguous configuration rather than choosing a key.
+    """
+    path_name = name + "_PATH"
+    if os.getenv(name, "").strip() and os.getenv(path_name, "").strip():
+        raise ValueError(f"Set only one of {name} and {path_name}")
+    if os.getenv(path_name, "").strip():
+        return Path(_required_setting(path_name)).read_bytes()
+    return _required_setting(name).replace("\\n", "\n").encode("utf-8")
+
+
 @dataclass(frozen=True)
 class NIRConfig:
     """Keep one validated set of connection settings for a client's lifetime.
@@ -112,18 +137,14 @@ class NIRDiscoveryConfig:
     """Opt-in SOAP integration settings, loaded once by application startup.
 
     Transport credentials and assertion-signing credentials are deliberately
-    separate. One configured upstream issuer/certificate is supported initially;
-    the certificate in an incoming assertion is never used as a trust anchor.
+    separate. Incoming SOAP context uses the shared GP Connect validation.
     repr=False avoids accidentally logging key material through this object.
     """
 
     client: NIRConfig
     signing_key: object
     signing_certificate: object
-    inbound_certificate: object
     issuer: str
-    inbound_issuer: str
-    inbound_audience: str
     retrieval_ttl: int = 900
 
     @classmethod
@@ -142,21 +163,9 @@ class NIRDiscoveryConfig:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric import rsa
 
-        names = (
-            "NIR_SIGNING_KEY_PATH",
-            "NIR_SIGNING_CERT_PATH",
-            "NIR_INBOUND_CERT_PATH",
-            "NIR_ISSUER",
-            "NIR_INBOUND_ISSUER",
-            "NIR_INBOUND_AUDIENCE",
-        )
-        values = {name: os.getenv(name, "").strip() for name in names}
-        missing = [name for name, value in values.items() if not value]
-        if missing:
-            raise ValueError("Missing NIR configuration: " + ", ".join(missing))
-        key = serialization.load_pem_private_key(Path(values["NIR_SIGNING_KEY_PATH"]).read_bytes(), password=None)
-        signing = x509.load_pem_x509_certificate(Path(values["NIR_SIGNING_CERT_PATH"]).read_bytes())
-        inbound = x509.load_pem_x509_certificate(Path(values["NIR_INBOUND_CERT_PATH"]).read_bytes())
+        issuer = _required_setting("NIR_ISSUER")
+        key = serialization.load_pem_private_key(_signing_material("NIR_SIGNING_KEY"), password=None)
+        signing = x509.load_pem_x509_certificate(_signing_material("NIR_SIGNING_CERT"))
         if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 2048:
             raise ValueError("NIR signing requires an RSA key of at least 2048 bits")
         if key.public_key().public_bytes(
@@ -166,23 +175,11 @@ class NIRDiscoveryConfig:
         ):
             raise ValueError("NIR signing key does not match its certificate")
         now = datetime.now(UTC)
-        for cert in (signing, inbound):
-            if not cert.not_valid_before_utc <= now < cert.not_valid_after_utc:
-                raise ValueError("NIR signing and inbound certificates must be currently valid")
+        if not signing.not_valid_before_utc <= now < signing.not_valid_after_utc:
+            raise ValueError("NIR signing certificate must be currently valid")
         ttl = int(os.getenv("NIR_RETRIEVAL_TTL", "900"))
         if not 1 <= ttl <= 86400:
             raise ValueError("NIR_RETRIEVAL_TTL must be between 1 and 86400 seconds")
         client = NIRConfig.from_env()
-        if client.environment != "sandbox" and os.getenv("REQUIRE_MTLS", "true").lower() != "true":
-            raise ValueError("NIR INT/production integration requires inbound mTLS")
         client.ssl_context()  # Fail startup, rather than the first request, for broken TLS files.
-        return cls(
-            client,
-            key,
-            signing,
-            inbound,
-            values["NIR_ISSUER"],
-            values["NIR_INBOUND_ISSUER"],
-            values["NIR_INBOUND_AUDIENCE"],
-            ttl,
-        )
+        return cls(client, key, signing, issuer, ttl)

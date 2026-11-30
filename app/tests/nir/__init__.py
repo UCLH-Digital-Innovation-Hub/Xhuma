@@ -1,1 +1,1 @@
-"""NIR development tests, excluded from the default deployment test run."""
+"""Opt-in live NIR conformance scenarios and shared evidence-generation helpers."""

@@ -158,8 +158,8 @@ sequenceDiagram
     participant S as Xhuma assertion signer
     participant N as NIR
     U->>X: ITI-38 with SAML user context
-    X->>X: Validate upstream trust, assertion and patient access
-    X->>S: Verified user context and NIR destination
+    X->>X: Use shared GP SAML validation and patient access
+    X->>S: Caller context and NIR destination
     S->>S: Create fresh assertion and sign with Xhuma key
     S-->>X: Signed assertion
     X->>N: New ITI-38 envelope containing signed assertion
@@ -169,31 +169,35 @@ sequenceDiagram
 
 ### Establish trust in the incoming context
 
-The enabled route verifies a single header assertion against a configured pinned
-upstream certificate. It checks issuer, audience, lifetime, authentication event,
-required claims and duplicate IDs. It requires a signed NHS `resource-id` that
-matches the ITI-38 query, records MessageIDs in Redis to reject replay, and runs
-PDS patient restrictions before either source or the GP cache. ITI-39 requires
-its own valid context and repeats the access checks. Existing mTLS middleware
-still authenticates the transport; the assertion signature covers the assertion,
-not the SOAP body. The legacy GP-only path retains its existing validation.
+The enabled route uses the same `extract_saml_attributes` helper as the GP-only
+SOAP routes, including `SAML_TRUSTED_ISSUER` and the required user, organisation
+and role attributes. Existing mTLS middleware and network allowlists remain the
+caller authentication boundary. NIR adds no incoming signature, certificate,
+audience, assertion-lifetime or MessageID replay checks. mTLS authenticates the
+transport; it does not deduplicate application requests resent by a trusted caller.
 
-The Q23 harness verifies synthetic assertions but does not exercise the complete
-application access, replay or audit boundary. Its captured evidence remains
-separate from the mocked application-route tests.
+The ITI-38 patient comes from the query. ITI-39 resolves the patient from the
+cached GP document or caller-scoped external discovery association. Both repeat
+PDS patient restrictions before returning documents or calling NIR. An incoming
+SAML resource-id is not used as patient authority.
+
+The Q23 harness separately verifies synthetic assertions. That evidence exercises
+an optional signed-caller scenario, not a requirement of the application routes.
+It does not establish the deployed transport, access or audit boundary.
 
 ### Create the outgoing assertion
 
-Both the application and harness map verified context into a newly issued assertion:
+The application issues a fresh assertion from caller context. The standalone
+Q23 harness additionally verifies its synthetic input:
 
 | Field | Outgoing treatment |
 | --- | --- |
-| Subject `NameID` | Preserve the verified upstream user identity. |
+| Subject `NameID` | Use the shared parser's subject-id; preserve supplied NameID qualifiers. |
 | Authentication statement | Preserve the authentication time and method; issuing a new assertion is not a new login. |
-| Role, purpose, organisation and originating community | Copy the allowlisted verified claims. The originating community is distinct from a target image repository's community. |
+| Role, purpose, organisation and originating community | Copy the allowlisted supplied claims. The originating community is distinct from a target image repository's community. |
 | Issuer | Set to Xhuma's assertion-issuer identity, rather than retaining the upstream issuer. |
 | Assertion ID | Generate a fresh unique ID. |
-| Issue time and validity | Set fresh UTC issue time and `NotBefore`. The harness caps expiry at five minutes and at the incoming assertion's expiry. |
+| Issue time and validity | Set fresh UTC issue time and `NotBefore`. The application caps expiry at five minutes and signing-certificate expiry. The separate harness also caps it at incoming expiry. |
 | Audience | Set to the NIR gateway base URL for the destination environment. |
 | Signature | Sign the newly created assertion with Xhuma's key using RSA-SHA256, SHA256 and exclusive canonicalization. |
 
@@ -302,7 +306,7 @@ application using this client.
 | Existing GP Connect access controls or audit assumed to apply to NIR | The NIR consumer is independent of those routes and does not call their access or audit functions. Integrate authenticated user context, patient access checks and audit recording before clinical use. |
 | Published test data differs from the current sandbox | Require the full published reference addresses and report additional documents separately. Record discrepancies rather than replacing returned identifiers with expected values; sandbox documents can change. |
 | Receiving system cannot interpret a report, image or transfer syntax | Preserve the supplied MIME type and binary content. Verify document identity, supported DICOM transfer syntaxes, display and interpretation in the receiving system; successful retrieval alone does not demonstrate that support. |
-| NIR regressions missed by deployment checks | NIR tests are deliberately excluded from default pytest collection while the MVP develops. Run `pytest app/tests/nir` explicitly and the live sandbox checker when changing the integration; reintroduce deployment test coverage when the integration stabilizes. |
+| Offline checks mistaken for live acceptance | Offline NIR tests run in default CI collection. Run the opt-in questionnaire suite separately for live sandbox evidence; neither mocked tests nor sandbox results establish INT or receiving-system acceptance. |
 
 ## Validation
 
@@ -351,23 +355,103 @@ document with the same UID in another community from satisfying an expectation.
 | `app/soap/nir_models.py` | Represent document references, imaging requests and parsed responses. |
 | `app/soap/nir_queries.py` | Build SOAP envelopes and MTOM request wrappers. |
 | `app/soap/nir_responses.py` | Parse registry metadata, SOAP faults and document payloads. |
-| `app/tests/nir/` | Keep the NIR unit tests separate from the default deployment test run. |
+| `app/tests/test_nir_*.py` | Run offline client, SOAP, integration and evidence-helper regressions in default collection. |
+| `app/tests/nir/` | Keep live questionnaire scenarios and evidence helpers separate from default test collection. |
+
+## NIR models and serialization
+
+The model layers have different responsibilities. Application code should use
+the request builders and security functions rather than treating model
+construction as protocol validation or authorization.
+
+| Module | Models and purpose | Important boundary |
+| --- | --- | --- |
+| `app/soap/nir_models.py` | `NIRDocumentReference`, `NIRRetrievedDocument`, study/series requests and parsed query/retrieval results. | Application-facing identifiers and bytes; no XML aliases or full registry metadata. |
+| `app/soap/nir_request_models.py` | WS-Addressing header, ITI-38 query slots, ITI-39 document requests and RAD-75 study/series requests. | Generated wire XML, assembled by `nir_queries.py`; does not sign or send requests. |
+| `app/nir/saml_models.py` | Subject, bearer confirmation, conditions, assertion and WS-Security header. | Outgoing assertion assembly from shared caller context; signing policy remains in `security.py`. |
+| `app/soap/models.py` | Shared `XmlModel`, `SoapEnvelope`, response models and `XOPDocument`/`XOPInclude`. | Reuses the existing SOAP serialization convention; XOP references point to separately assembled MIME parts. |
+
+### Addresses, content and result status
+
+`NIRDocumentReference` holds the complete address: `home_community_id`,
+`repository_unique_id` and `document_unique_id`. Preserve all three from discovery
+through retrieval. The document unique ID differs from the registry entry's XML
+ID; for RAD-75 it identifies the image SOP Instance. `mime_type` is optional
+metadata, not a routing key. These models require nonempty address strings but
+do not establish patient access or prove that a repository exists.
+
+`NIRRetrievedDocument` adds `content: bytes`. This is decoded document content,
+not the SOAP envelope or base64 text. Current retrieval buffers it in memory;
+the model is not a file or streaming interface. Use
+`document.model_dump(exclude={"content"})` for metadata summaries to avoid
+including document bytes. MIME type and payload-format validation are separate.
+
+`NIRQueryResponse` and `NIRRetrieveResponse` retain status and diagnostics as
+well as available documents. Their `success` property requires the Success URI
+and no errors (including reported warnings). A partial result can still contain
+usable documents. A successful query can be empty; a retrieval's `success`
+alone does not check nonempty payloads or correspondence with every requested
+address. The integrated ITI-39 route performs that address comparison separately.
+
+`NIRImagingStudyRequest` contains one or more `NIRImagingSeriesRequest` objects,
+each with addressed image references. `build_rad75_request` preserves this tree
+and accepts transfer-syntax preferences separately. Constructing these models
+does not decode a KOS manifest or trigger retrieval of its images.
+
+### Generated SOAP XML
+
+`nir_queries.py` maps application models into wire models and wraps the chosen
+body in `SoapEnvelope`. `XmlModel.to_xml_dict()` emits aliases and omits `None`;
+`xmltodict.unparse()` escapes values and produces XML. An alias such as
+`@studyInstanceUID` becomes an attribute, whereas `xds:DocumentRequest` names an
+element. Namespace declarations live on the relevant payload. The outgoing
+header creates a fresh MessageID and carries Action, ReplyTo and To.
+
+For example, `build_iti39_request([reference], endpoint)` copies only the three
+address fields into `DocumentRequest`, even if `reference` is a retrieved
+document with MIME type and content. `NIRClient.send_soap` later sets HTTP
+Content-Type and wraps ITI-39/RAD-75 XML in MTOM. The wire models do not perform
+transport, enforce the inbound batch limit or select authorized documents.
+
+### SAML assembly and signing
+
+`read_context` uses the shared GP Connect issuer and attribute parser. Incoming
+signature, audience and lifetime checks are not added by NIR.
+`sign_outgoing` supplies a new assertion ID, Xhuma issuer, NIR audience and a
+validity window bounded by five minutes and the signing
+certificate expiry. Reissuance retains the original authentication event.
+
+NameID, authentication and filtered attribute elements remain XML fragments.
+Their model fields use `exclude=True` so dictionary serialization cannot flatten
+their namespaces or extension content. `WSSecurity.to_element()` deep-copies
+them into the generated SAML structure in the required child order. The signature
+placeholder reserves SignXML's position after Issuer; it is not a signature.
+
+The caller attaches the assembled WS-Security header to the final SOAP envelope
+before signing the assertion. Do not serialize signed XML back through Pydantic
+or xmltodict, or pretty-print it after signing. These models neither verify
+incoming claims nor produce a SOAP-body signature. Full external registry
+metadata likewise stays as XML in the integrated discovery route rather than
+being reconstructed from the reduced reference models.
 
 ## Development tests
 
-The NIR tests live in `app/tests/nir/`. `pytest.ini` excludes this folder from
-default collection while the integration is under development, so failures in
-these tests do not block the CI and deployment test jobs. The Docker test service
-mounts the same configuration to apply the exclusion there too.
+Offline NIR tests live in `app/tests/test_nir_*.py` and run in default collection
+alongside the existing application tests, including in CI and the Docker test
+service. They cover the client, SOAP builders/parsers, integrated routes and
+evidence helpers using mocked I/O and synthetic documents/certificates.
 
-Run the NIR tests explicitly when working on the integration:
+Run just the offline NIR tests when working on the integration:
 
 ```bash
-uv run --locked pytest app/tests/nir
+uv run --locked pytest app/tests/test_nir_*.py
 ```
 
-These tests use mocked HTTP responses and synthetic document data. The sandbox
-command above exercises the live NHS sandbox separately.
+`pytest.ini` continues to exclude `app/tests/nir/`, which holds the live
+questionnaire scenarios and shared evidence helpers. Explicit conformance runs
+also require `NIR_RUN_CONFORMANCE=1`. The sandbox command above exercises the
+live NHS sandbox separately. Offline helper tests write only temporary test
+artefacts, not submission evidence.
 
 For scenario instructions, questionnaire applicability, captured results and the
 consolidation review, see the [NIR test evidence notes](../app/tests/nir/README.md).
@@ -387,26 +471,106 @@ NIR_RETRIEVAL_TTL=900
 NIR_ISSUER=https://your-xhuma-issuer.example
 NIR_SIGNING_KEY_PATH=/run/secrets/nir-signing-key.pem
 NIR_SIGNING_CERT_PATH=/run/secrets/nir-signing-cert.pem
-NIR_INBOUND_ISSUER=https://your-trusted-upstream-issuer.example
-NIR_INBOUND_AUDIENCE=https://your-xhuma-gateway.example
-NIR_INBOUND_CERT_PATH=/run/secrets/trusted-upstream-cert.pem
 ```
 
-These issuer/audience URLs are placeholders: use the values agreed with the
-upstream organisation and NIR. Signing uses a matching RSA key/certificate
-(at least 2048 bits); the inbound certificate pins the trusted upstream signer.
-The initial configuration supports one trusted upstream issuer. It requires
-finite assertion validity, a signed NHS patient resource ID, coded role/purpose,
-organisation and originating community. Incoming transport authentication uses
-the existing mTLS middleware. INT/production require `REQUIRE_MTLS=true` plus
-`NIR_TLS_CERT_PATH` and `NIR_TLS_KEY_PATH` for outbound mTLS. Optional
-`NIR_CA_BUNDLE_PATH` controls NIR server trust. Credentials and environment are
-independent of GP Connect. Do not use the test fixtures as deployment identities.
+The issuer URL is a placeholder: use Xhuma's agreed NIR identity. Signing uses
+a matching RSA key/certificate (at least 2048 bits). Incoming SAML uses the existing
+`SAML_TRUSTED_ISSUER` configuration and GP Connect validation. Existing transport
+and network controls apply independently of the NIR flag. INT/production require
+`NIR_TLS_CERT_PATH` and `NIR_TLS_KEY_PATH` for outbound mTLS; optional
+`NIR_CA_BUNDLE_PATH` controls NIR server trust. Do not use fixture identities for deployment.
+
+NIR requires an outgoing authentication statement. The signer preserves it when
+supplied by the caller; it does not invent a user's login. If it is absent, the
+NIR source reports unavailable and an otherwise successful GP result is returned
+as PartialSuccess. Outgoing patient resource-id is generated from the query or
+cached document patient, regardless of any incoming resource claim.
+
+### Play deployment
+
+`infra/env/play.tfvars` enables NIR discovery with `nir_env = "sandbox"`.
+GP Connect continues to use its separate `env = "int"` setting. INT and PRD
+deployment targets leave `nir_discovery_enabled` at its default `false`.
+The Play deployment is sourced from `dev`, so changes on the `nir` branch do
+not take effect until merged and deployed through the matrix workflow.
+
+Before deploying the enabled integration, provision these three secrets in
+Play's target-local vault, `xhuma-app-play-kv`:
+
+| Secret | App setting | Required value |
+| --- | --- | --- |
+| `nir-signing-key` | `NIR_SIGNING_KEY` | Xhuma's PEM RSA private key, matching the signing certificate. |
+| `nir-signing-cert` | `NIR_SIGNING_CERT` | Currently valid PEM signing certificate for that key. |
+| `nir-issuer` | `NIR_ISSUER` | Xhuma's outgoing assertion issuer. |
+
+Bootstrap the two outgoing signing secrets with the operator script after the
+vault exists. Use an Azure CLI login with secret **Get/Set** permissions and
+network access to the target-local vault (the application's read-only identity
+is insufficient):
+
+```bash
+az login
+uv run --locked python scripts/deploy/ensure_nir_signing.py \
+  --vault-name xhuma-app-play-kv --environment sandbox \
+  --common-name "Xhuma Play NIR signing"
+```
+
+The script generates a 3072-bit RSA private key and matching self-signed signing
+certificate, valid for 365 days by default (`--days` accepts 1–365). It stores PEM
+directly in Key Vault without temporary files or secret output. A valid existing
+pair is reused without creating new secret versions. If a certificate write was
+interrupted, rerunning completes the certificate using the stored key. An
+existing certificate without its key, invalid or mismatched material, disabled
+secrets, expired credentials and access failures stop provisioning for manual
+review. It never rotates an existing key or renews an existing certificate.
+
+Run only one provisioning process per vault at a time: the two secret writes
+are not atomic. Complete provisioning before enabling/deploying NIR, then let
+the deployment workflow refresh and verify the App Service references. This is
+an operator command, not an automatic startup or deployment step. Renewal must
+coordinate the key/certificate and App Service refresh/restart; the application
+loads the pair at startup.
+
+Self-signed generation is restricted to `--environment sandbox`; it does not
+establish INT/production trust. Provision approved credentials separately for
+those environments. The script leaves `jwtkey` alone. Supply `nir-issuer`
+separately; it is a configuration identifier, currently stored in Key Vault.
+No separate incoming certificate, issuer or audience secrets are required.
+
+Terraform installs Key Vault references, not secret contents. App Service
+resolves them using its existing managed-identity access to the local vault.
+The deployment workflow checks all three references when the live NIR flag is
+enabled, as well as its existing shared-vault checks, before the image deployment
+job proceeds. Missing or unresolved references fail that check; startup also
+rejects unresolved values, mismatched keys and expired certificates.
+
+PEM app settings are parsed directly in memory. Mounted-file deployments can
+continue using `NIR_SIGNING_KEY_PATH` and `NIR_SIGNING_CERT_PATH` instead.
+Set exactly one source for each item; configuring both a PEM value and its path
+is an error. Both actual PEM newlines and literal
+`\n` escapes are accepted. Keep secret material out of source control and logs.
+
+The public sandbox requires no outbound NIR client TLS certificate. Incoming
+GP-compatible SAML validation, patient access checks and Play's existing transport
+and network settings still apply.
+
+After deployment, inspect only the non-secret settings to confirm the intended
+configuration:
+
+```bash
+az webapp config appsettings list --resource-group rg-xhuma-play --name xhuma-app-play \
+  --query "[?name=='NIR_DISCOVERY_ENABLED' || name=='NIR_ENV'].{name:name,value:value}" -o table
+```
+
+Expect `NIR_DISCOVERY_ENABLED=true` and `NIR_ENV=sandbox`. Confirm successful
+application startup and an authorized ITI-38/ITI-39 sandbox journey as well;
+app settings alone do not prove runtime operation. Provisioning these secrets
+and applying the deployment are external steps, not effects of editing tfvars.
 
 ```mermaid
 flowchart TD
-    A[Incoming ITI-38] --> B[Verify SAML and supported query]
-    B --> C[Replay and PDS access checks]
+    A[Incoming ITI-38] --> B[Shared GP SAML parser and supported query]
+    B --> C[PDS access checks]
     C --> D[GP cache or existing GP stages]
     C --> E[Fresh Xhuma assertion and NIR ITI-38]
     D --> F[Combine complete metadata and source errors]
@@ -414,7 +578,7 @@ flowchart TD
     F --> G[Cache retrieval associations and audit]
     G --> H[Correlated discovery response]
     H --> I[Consumer sends ITI-39 to Xhuma]
-    I --> J[Verify fresh context and patient access]
+    I --> J[Shared GP SAML parser and cached patient access]
     J --> K[Local GP cache or NIR ITI-39 by home community]
     K --> L[Audit and return binary MTOM response]
 ```
@@ -423,8 +587,8 @@ flowchart TD
 | --- | --- |
 | `app/bootstrap/lifespan.py`, `app/nir/config.py` | Load the deployment switch and validate credentials once at startup. |
 | `app/soap/soap.py` | Dispatch enabled requests to the coordinator; keep legacy handling when disabled. |
-| `app/nir/security.py` | Construct `DiscoveryContext` from verified incoming XML and issue fresh signed assertions. |
-| `app/nir/saml_models.py` | Model generated SAML fields while copying verified identity, authentication and coded-claim XML intact before signing. |
+| `app/nir/security.py` | Construct `DiscoveryContext` using shared GP validation and issue signed outgoing assertions. |
+| `app/nir/saml_models.py` | Model generated SAML fields while copying caller identity, authentication and coded-claim XML intact before signing. |
 | `app/soap/nir_request_models.py` | Model outgoing ITI-38, ITI-39 and RAD-75 bodies and addressing using the existing `XmlModel` convention. |
 | `app/soap/discovery.py` | Validate queries, check access, query both sources concurrently, preserve full registry metadata and route retrieval. |
 | `app/gpconnect_stages/patient.py` | Share patient restriction checks while keeping GP registration resolution in the GP source. |
@@ -437,16 +601,14 @@ documents/errors and XOP references. Binary attachments remain bytes outside
 the XML models. Complete external registry entries and errors remain XML so
 unknown metadata, namespaces and element order survive combination.
 
-Inbound signatures are verified against the original XML. The SAML models
-build the new assertion structure and insert copies of verified NameID,
+The SAML models build the outgoing assertion and insert caller NameID,
 authentication and attribute elements. Signing happens after that assertion is
-attached to the final envelope; signed XML is never serialized through Pydantic
-again. Model validation does not replace signature verification.
+attached to the final envelope; signed XML never passes through Pydantic again.
 
-The context is created per request by `verify_incoming`; it contains verified
-identity, patient, authentication and validity data. It does not come from an
-environment variable. The feature flag is deployment configuration held in
-`app.state.nir_discovery`; there is no `context.sources.nir_enabled` property.
+The context is created per request by `read_context` using the shared SOAP SAML
+parser. The route adds the query or cached document patient. No inbound assertion
+signature or lifetime is enforced and no inbound token is cached. The feature
+flag is deployment configuration held in `app.state.nir_discovery`.
 
 The initial enabled query contract is **untargeted FindDocuments, LeafClass,
 one NHS patient and Approved status**. Other query types, filters, return types
@@ -470,8 +632,8 @@ and audit failures stop the whole request, cancelling outstanding discovery work
 Consumers send ITI-39 to **Xhuma**, retaining the original home community,
 repository and document unique IDs. Xhuma reads local GP documents from Redis
 and forwards external requests to NIR, grouped by home community. Discovery
-records the full external address against the verified caller, organisation and
-patient for `NIR_RETRIEVAL_TTL` seconds (default 900, maximum 86400). Expired or
+records the patient against the full external address and caller/organisation
+for `NIR_RETRIEVAL_TTL` seconds (default 900, maximum 86400). Expired or
 unknown addresses require rediscovery. Every retrieval repeats patient access
 checks; routing state does not replace authorization. No assertion is cached.
 
@@ -485,7 +647,7 @@ A retrieved KOS manifest is a document, not automatic retrieval of its images.
 Application tests run in default collection:
 
 ```bash
-NIR_RUN_CONFORMANCE=0 uv run --locked pytest app/tests/test_nir_integration.py app/tests/nir
+uv run --locked pytest app/tests/test_nir_*.py
 ```
 
 They use shared SAML fixture attributes, temporary test certificates, mocked PDS,
@@ -580,10 +742,10 @@ malformed attachments. For workers, exercise process restarts, retries, slow
 receivers, disconnected clients, expired assertions and storage limits. Confirm
 that no outcome is recorded as complete when content or delivery is incomplete.
 
-Keep development tests in `app/tests/nir/` and run them explicitly while this
-work remains experimental. Once the integration is stable, agree and restore
-NIR release-gate coverage so production changes cannot bypass it. Continue the
-existing GP Connect regression checks throughout integration.
+Keep offline regressions in `app/tests/test_nir_*.py` so ordinary CI checks
+cover changes to the integration. Keep live evidence scenarios opt-in in
+`app/tests/nir/`. Continue the existing GP Connect regression checks throughout
+integration, and agree the live acceptance checks needed before activation.
 
 ### 8. Prepare and approve production rollout
 
