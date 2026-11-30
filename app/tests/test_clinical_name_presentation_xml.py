@@ -95,6 +95,8 @@ def delivery(result):
 def structured_xml(root):
     # Baselines were captured before the presentation edit. Only generated UUID
     # roots vary between conversions; retain all source IDs and other attributes.
+    # The allergy baseline additionally preserves the sole reaction coding's
+    # display as originalText under the GP Connect original-term rules.
     entry = root.find("entry")
     for node in entry.iter():
         if re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", node.get("root", "")):

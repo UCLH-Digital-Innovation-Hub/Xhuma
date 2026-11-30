@@ -19,6 +19,7 @@ from ..models.allergy import (
     SeverityObservation,
 )
 from ..models.datatypes import CD, ED, II, IVL_TS, IVXB_TS
+from ..original_terms import original_term
 from .allergy_metadata import source_author, source_informant, source_recorder
 from .types import EntryWithRow
 
@@ -175,14 +176,18 @@ def allergy(entry: allergyintolerance.AllergyIntolerance, index: dict | None = N
     identifiers = [II(root=entry.id)] if entry.id else []
     identifiers.extend(II(root=i.system, extension=i.value) for i in entry.identifier or [] if i.value)
     source_id = {"id": identifiers} if identifiers else {}
+    term = original_term(entry.code)
     substance = code_with_translations(list(entry.code.coding))
+    substance.originalText = term
     # playingEntity.code is CE; keep the helper's translations but use its declared datatype.
     substance_ce = AllergySubstanceCode.model_validate(
         substance.model_dump(exclude={"resource_type"}, exclude_none=True)
     )
     absence_type = _no_known_allergy_type(entry)
-    # A no-known-allergy finding is not an allergen. Keep its source wording in
-    # the narrative, but mark the required CDA substance participant not applicable.
+    # Absence wording describes the negated assertion, not an allergen. Preserve
+    # it on the assertion value and in the narrative; the NA participant stays empty.
+    if absence_type is not None:
+        absence_type.originalText = term
     participant_code = AllergySubstanceCode(nullFlavor="NA") if absence_type is not None else substance_ce
     degraded_text = None
     if entry.code.text and any(
@@ -205,7 +210,8 @@ def allergy(entry: allergyintolerance.AllergyIntolerance, index: dict | None = N
     for reaction in entry.reaction or []:
         for manifestation in reaction.manifestation or []:
             manifestation_code = code_with_translations(list(manifestation.coding))
-            label = manifestation.text or manifestation_code.displayName or manifestation_code.code
+            manifestation_code.originalText = original_term(manifestation)
+            label = manifestation_code.originalText or manifestation_code.displayName or manifestation_code.code
             reaction_labels.append(label)
             severity = None
             if reaction.severity:
@@ -289,7 +295,7 @@ def allergy(entry: allergyintolerance.AllergyIntolerance, index: dict | None = N
         entry=AllergyEntry(act=act).model_dump(by_alias=True, exclude_none=True),
         row=[
             _dates(entry),
-            {"content": {"@styleCode": "Bold", "#text": substance_ce.displayName or entry.code.text or ""}},
+            {"content": {"@styleCode": "Bold", "#text": term or substance_ce.displayName or ""}},
             _lines(statuses),
             "; ".join(dict.fromkeys(reaction_labels)),
             "; ".join(dict.fromkeys(severity_labels)),
