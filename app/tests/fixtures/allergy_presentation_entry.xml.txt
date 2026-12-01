@@ -36,7 +36,9 @@
 							<effectiveTime xsi:type="IVL_TS">
 								<low xsi:type="IVXB_TS" nullFlavor="UNK" />
 							</effectiveTime>
-							<value xsi:type="CD" code="1" displayName="Rash" />
+							<value xsi:type="CD" code="1" displayName="Rash">
+								<originalText>Rash</originalText>
+							</value>
 							<entryRelationship typeCode="SUBJ" inversionInd="true">
 								<observation classCode="OBS" moodCode="EVN">
 									<templateId xsi:type="II" extension="2014-06-09" root="2.16.840.1.113883.10.20.22.4.8" />
