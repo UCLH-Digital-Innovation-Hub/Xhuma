@@ -28,6 +28,16 @@ def newest_first_date_key(value: FHIRDate | None) -> tuple[bool, datetime]:
     return True, instant.astimezone(timezone.utc)
 
 
+def problem_sort_key(entry) -> tuple[int, tuple[bool, datetime]]:
+    """Use with reverse=True: status group first, then existing clinical date.
+
+    Observation fallbacks have no Condition status and remain in the other group.
+    """
+    status = (entry.clinicalStatus or "").casefold() if entry.resource_type == "Condition" else ""
+    priority = {"active": 2, "inactive": 1}.get(status, 0)
+    return priority, newest_first_date_key(clinical_item_date(entry))
+
+
 def clinical_item_date(entry) -> FHIRDate | None:
     """Select each non-investigation item's existing clinical/display date.
 

@@ -194,6 +194,81 @@ async def test_problem_asserted_and_immunization_date_order(transport, kind, tit
     assert [text(rows[n][0]) for n in expected] == ["01/01/2026", "01/01/2024", "01/01/2024", "01/01/2020", "", ""]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transport", ["base64", "mime"])
+@pytest.mark.parametrize("edge_cases", [False, True], ids=["requested-fixture", "stable-ties-and-other-statuses"])
+async def test_problems_group_status_before_date_with_unchanged_statuses(transport, edge_cases):
+    specs = [
+        ("inactive-new", "inactive", "2026-07-30"),
+        ("active-new", "active", "2025-06-09"),
+        ("inactive-old", "inactive", "2025-02-18"),
+        ("active-old", "active", "2024-10-08"),
+        ("active-blank", "active", None),
+        ("inactive-blank", "inactive", None),
+    ]
+    expected = ["active-new", "active-old", "active-blank", "inactive-new", "inactive-old", "inactive-blank"]
+    dates = ["09/06/2025", "08/10/2024", "", "30/07/2026", "18/02/2025", ""]
+    if edge_cases:
+        specs.extend(
+            [
+                ("resolved-new", "resolved", "2030-01-01"),
+                ("active-tie", "ACTIVE", "2025-06-09"),
+                ("inactive-tie", "Inactive", "2026-07-30"),
+                ("active-blank-last", "active", None),
+                ("inactive-blank-last", "inactive", None),
+                ("remission-tie", "remission", "2030-01-01"),
+                ("recurrence-old", "recurrence", "2020-01-01"),
+                ("unknown-blank", "unknown", None),
+                ("missing-blank", None, None),
+            ]
+        )
+        expected = [
+            "active-new",
+            "active-tie",
+            "active-old",
+            "active-blank",
+            "active-blank-last",
+            "inactive-new",
+            "inactive-tie",
+            "inactive-old",
+            "inactive-blank",
+            "inactive-blank-last",
+            "resolved-new",
+            "remission-tie",
+            "recurrence-old",
+            "unknown-blank",
+            "missing-blank",
+        ]
+        dates = [
+            "09/06/2025",
+            "09/06/2025",
+            "08/10/2024",
+            "",
+            "",
+            "30/07/2026",
+            "30/07/2026",
+            "18/02/2025",
+            "",
+            "",
+            "01/01/2030",
+            "01/01/2030",
+            "01/01/2020",
+            "",
+            "",
+        ]
+    items = [resource("Condition", name, clinicalStatus=status, assertedDate=date) for name, status, date in specs]
+    sections = await delivered(bundle_for("Problems", items), transport)
+    assert not {"Active Problems", "Inactive Problems"} & sections.keys()
+    section = sections["Problems List"]
+    assert len(section.findall("c:text/c:table", NS)) == 1
+    rows, entries = assert_order(section, expected, 2, "c:act/c:entryRelationship/c:observation/c:value", "displayName")
+    assert [text(rows[name][0]) for name in expected] == dates
+    for name, status, _ in specs:
+        assert text(rows[name][1]) == (status or "")
+        # The existing serializer represents a missing status as an empty attribute.
+        assert entries[name].find("c:act/c:statusCode", NS).get("code") == (status or "")
+
+
 def medications():
     statements, extras = [], []
     for prefix, status in [("active", "active"), ("past", "completed")]:
@@ -379,13 +454,13 @@ async def test_mixed_problem_and_observation_dates_keep_entries_and_rows_aligned
         resource("Observation", "fallback-oldest", effectiveDateTime="2019-01-01", issued="2041-01-01T00:00:00Z"),
     ]
     section = (await delivered(bundle_for("Problems", items), "base64"))["Problems List"]
-    expected = ["fallback-newest", "native-middle", "native-old", "fallback-oldest"]
+    expected = ["native-middle", "native-old", "fallback-newest", "fallback-oldest"]
     rows = cells(section)
     assert [text(row[2]) for row in rows] == expected
-    assert [text(row[0]) for row in rows] == ["01/01/2026", "01/01/2024", "01/01/2020", "01/01/2019"]
+    assert [text(row[0]) for row in rows] == ["01/01/2024", "01/01/2020", "01/01/2026", "01/01/2019"]
     entries = section.findall("c:entry", NS)
     assert len(entries) == len(expected)
-    for entry, name, timestamp in zip(entries, expected, ["20260101", "20240101", "20200101", "20190101"], strict=True):
+    for entry, name, timestamp in zip(entries, expected, ["20240101", "20200101", "20260101", "20190101"], strict=True):
         if name.startswith("native"):
             observation = entry.find("c:act/c:entryRelationship/c:observation", NS)
             assert observation.find("c:value", NS).get("displayName") == name
