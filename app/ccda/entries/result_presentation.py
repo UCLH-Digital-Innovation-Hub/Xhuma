@@ -1,11 +1,12 @@
 """Report headings and optional laboratory narrative from explicit source context."""
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from fhirclient.models.organization import Organization
 
+from ..clinical_dates import newest_first_date_key
 from ..models.datatypes import CD
 from .investigation_grouping import has_result_value, is_filing_comment, observation_label
 from .result_context import report_specimens
@@ -156,19 +157,7 @@ def report_sort_key(report, index):
     not add precision to narrative or structured clinical timestamps.
     """
     start, _, _ = report_temporal_context(report, index)
-    if start is None:
-        return False, datetime.min.replace(tzinfo=timezone.utc)
-    source = start.as_json()
-    if "T" in source:
-        value = datetime.fromisoformat(source)
-    else:
-        parts = [int(part) for part in source.split("-")]
-        value = datetime(*parts, *([1] * (3 - len(parts))))
-    # Calendar-only dates (and any timezone-free source time) retain their UK
-    # calendar position; offset-bearing instants are compared in UTC.
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=DISPLAY_TIMEZONE)
-    return True, value.astimezone(timezone.utc)
+    return newest_first_date_key(start)
 
 
 def report_identity(report, grouping, fallback_header=None, *, allow_panel=True):

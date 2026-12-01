@@ -65,25 +65,6 @@ def _date_low(date) -> IVXB_TS:
     return cda_time_bound(date)
 
 
-def allergy_onset_sort_key(entry):
-    """Return an ascending onset-date key with unknown onsets sorted last.
-
-    Use onsetDateTime or onsetPeriod.start, ignoring time of day. Retain partial
-    date precision and never substitute the assertion date. A stable sort keeps
-    source order for ties, including records without a sortable onset date.
-    """
-    onset = getattr(entry, "onsetDateTime", None)
-    period = getattr(entry, "onsetPeriod", None)
-    if onset is None and period is not None:
-        onset = period.start
-    value = onset.as_json() if onset is not None else None
-    # Oldest onset date first, with partial dates ordered by their supplied precision.
-    # Undated/age-only/text-only onsets (and non-allergy Observations) come last.
-    # Python's stable sort preserves source order for equal dates and unknowns;
-    # asserted dates must never be used as a substitute for missing onset dates.
-    return (value is None, value[:10] if value else "")
-
-
 def _display_date(date):
     """Format a full date as DD/MM/YYYY, retain partial dates, or return blank.
 

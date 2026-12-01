@@ -189,17 +189,17 @@ def test_provenance_identifier_uses_source_url_as_root():
 
 
 @pytest.mark.asyncio
-async def test_bundle_orders_entries_and_rows_by_onset_with_stable_ties_and_unknowns_last(monkeypatch):
+async def test_bundle_orders_newest_first_with_assertion_fallback_stable_ties_and_unknowns_last(monkeypatch):
     monkeypatch.setenv("GP_CONNECT_INCLUDE_MEDICATION", "false")
     monkeypatch.setenv("GP_CONNECT_INCLUDE_PROBLEMS", "false")
     data = create_bundle_dict([{"use": "usual", "given": ["Test"], "family": "Patient"}])
     records = [
-        resource(id="unknown-first", assertedDate="1900"),
+        resource(id="asserted-only", assertedDate="1900"),
         resource(id="recent", onsetDateTime="2020-01-02"),
         resource(id="partial", onsetDateTime="1970"),
         resource(id="old", onsetPeriod={"start": "1960-02", "end": "1960-03"}),
         resource(id="tie", onsetDateTime="2020-01-02"),
-        resource(id="unknown-last", onsetString="Childhood"),
+        resource(id="unknown-last", onsetString="Childhood", assertedDate=None),
     ]
     for r in records:
         r.code.coding[-1].display = r.id
@@ -224,7 +224,7 @@ async def test_bundle_orders_entries_and_rows_by_onset_with_stable_ties_and_unkn
         for c in ccda["ClinicalDocument"]["component"]["structuredBody"]["component"]
         if c["section"]["code"]["@code"] == "48765-2"
     )
-    expected = ["old", "partial", "recent", "tie", "unknown-first", "unknown-last"]
+    expected = ["recent", "tie", "partial", "old", "asserted-only", "unknown-last"]
     assert [e["act"]["id"][0]["@root"] for e in section["entry"]] == expected
     assert [r["td"][1] for r in section["text"]["table"]["tbody"]["tr"]] == [
         {"content": {"@styleCode": "Bold", "#text": name}} for name in expected
@@ -324,13 +324,13 @@ async def test_absence_and_positive_allergies_remain_separate_in_full_ccda():
     )
     observations = [e["act"]["entryRelationship"]["observation"] for e in section["entry"]]
     assert len(observations) == 2
-    assert observations[0]["id"]["@root"] == "absence"
-    assert observations[0]["@negationInd"] == "true"
-    assert observations[0]["value"]["@code"] == "419199007"
-    assert observations[1]["id"]["@root"] == "positive"
-    assert "@negationInd" not in observations[1]
+    assert observations[0]["id"]["@root"] == "positive"
+    assert "@negationInd" not in observations[0]
+    assert observations[1]["id"]["@root"] == "absence"
+    assert observations[1]["@negationInd"] == "true"
+    assert observations[1]["value"]["@code"] == "419199007"
     assert [r["td"][1] for r in section["text"]["table"]["tbody"]["tr"]] == [
-        {"content": {"@styleCode": "Bold", "#text": name}} for name in ["No known allergy", "Test substance"]
+        {"content": {"@styleCode": "Bold", "#text": name}} for name in ["Test substance", "No known allergy"]
     ]
 
 

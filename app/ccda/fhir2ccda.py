@@ -10,9 +10,9 @@ from fhirclient.models import list as fhirlist
 from app.gp_connect_config import get_gp_connect_inclusions
 from app.telemetry import measure
 
+from .clinical_dates import clinical_item_date, newest_first_date_key
 from .demographics import managing_organization_label
 from .entries import allergy, immunization_entry, medication, observation_entry, problem
-from .entries.allergy import allergy_onset_sort_key
 from .entries.investigation_grouping import build_investigation_graph
 from .entries.result_presentation import column_widths, report_sort_key
 from .entries.results import investigation
@@ -116,16 +116,14 @@ async def convert_bundle(bundle: bundle.Bundle, index: dict) -> dict:
                 return valid_items
 
             def parse_allergies(lst):
-                """Convert allergy-list resources in onset order, logging failed items.
+                """Convert preordered allergy-list resources, logging failed items.
 
                 Return paired structured entries and narrative rows so both share
                 the same order. Non-AllergyIntolerance resources use the observation
                 converter, which supports records such as 'No known allergy'.
                 """
                 valid_items = []
-                # Sort both structured entries and narrative rows by onset, oldest first.
-                # Keep source order for ties and put unknown onsets last (see sort key).
-                for entry in sorted(lst, key=allergy_onset_sort_key):
+                for entry in lst:
                     try:
                         if entry.__class__.__name__ == "AllergyIntolerance":
                             valid_items.append(allergy(entry, index))
@@ -283,6 +281,8 @@ async def convert_bundle(bundle: bundle.Bundle, index: dict) -> dict:
                 comp["section"]["entry"] = []
                 rows = []
                 references = [index[entry.item.reference] for entry in list.entry]
+                # Sort a local copy before conversion so entries and rows stay paired.
+                references.sort(key=lambda item: newest_first_date_key(clinical_item_date(item)), reverse=True)
                 headers = create_headers(list.title)
 
                 parser = section_setup[list.title]["parser"]
@@ -292,10 +292,6 @@ async def convert_bundle(bundle: bundle.Bundle, index: dict) -> dict:
                 entries = [i.entry for i in items]
                 rows = [i.row for i in items if i.row is not None]
                 table_rows = [create_row(row) for row in rows]
-
-                # Sort medication rows by start date, newest first, with undated rows last.
-                if list.title in ("Medications and medical devices", "Active Medications", "Past Medications"):
-                    table_rows.sort(key=lambda x: "-".join(reversed(x["td"][0].split("/"))), reverse=True)
 
                 comp["section"]["entry"] = entries
 
