@@ -349,6 +349,14 @@ resource "azurerm_linux_web_app" "app" {
     "DMD_BASE_URL"      = var.dmd_base_url
     "EPIC_CA_CERT"      = "@Microsoft.KeyVault(VaultName=${azurerm_key_vault.local_kv.name};SecretName=epic-ca-cert)"
 
+    # NIR sandbox integration. Explicitly independent of GP Connect ENV and keys.
+    # Populate the target-local secrets before enabling; unresolved references fail startup.
+    "NIR_DISCOVERY_ENABLED" = tostring(var.nir_discovery_enabled)
+    "NIR_ENV"               = var.nir_env
+    "NIR_SIGNING_KEY"       = var.nir_discovery_enabled ? "@Microsoft.KeyVault(VaultName=${azurerm_key_vault.local_kv.name};SecretName=nir-signing-key)" : null
+    "NIR_SIGNING_CERT"      = var.nir_discovery_enabled ? "@Microsoft.KeyVault(VaultName=${azurerm_key_vault.local_kv.name};SecretName=nir-signing-cert)" : null
+    "NIR_ISSUER"            = var.nir_discovery_enabled ? "@Microsoft.KeyVault(VaultName=${azurerm_key_vault.local_kv.name};SecretName=nir-issuer)" : null
+
     # NHS GP Connect Certificates (Shared Vault) - Required only for direct/non-relay HTTP path
     "NHS_CLIENT_CERT" = var.nhs_over_internet_path != "" ? "@Microsoft.KeyVault(VaultName=${var.shared_key_vault_name};SecretName=xhuma-nhs-client-cert)" : null
     "NHS_CLIENT_KEY"  = var.nhs_over_internet_path != "" ? "@Microsoft.KeyVault(VaultName=${var.shared_key_vault_name};SecretName=xhuma-nhs-client-key)" : null

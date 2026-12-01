@@ -160,6 +160,23 @@ variable "env" {
   default     = "prod"
 }
 
+variable "nir_discovery_enabled" {
+  description = "Enable combined GP/NIR discovery and retrieval; requires the target-local NIR Key Vault secrets"
+  type        = bool
+  default     = false
+}
+
+variable "nir_env" {
+  description = "NIR upstream environment, independent of GP Connect env; INT/production also need outbound NIR mTLS files"
+  type        = string
+  default     = "sandbox"
+
+  validation {
+    condition     = contains(["sandbox", "int", "production"], var.nir_env)
+    error_message = "nir_env must be sandbox, int or production."
+  }
+}
+
 variable "ccda_expiry_hours" {
   description = "Number of hours to cache CCDA documents"
   type        = string
