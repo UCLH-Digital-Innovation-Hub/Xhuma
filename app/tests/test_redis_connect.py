@@ -121,6 +121,15 @@ async def test_waits_yield_to_other_tasks_and_allow_cancellation(backend, monkey
     backend.client.get.assert_awaited_once()
 
 
+def test_pipeline_forwards_transaction_option(backend):
+    pipeline = MagicMock()
+    backend.client.pipeline.return_value = pipeline
+    client = cache_module.RedisClient()
+
+    assert client.pipeline(transaction=True) is pipeline
+    backend.client.pipeline.assert_called_once_with(transaction=True)
+
+
 @pytest.mark.asyncio
 async def test_stats_and_close_await_underlying_operations(backend):
     backend.client.info.return_value = {
