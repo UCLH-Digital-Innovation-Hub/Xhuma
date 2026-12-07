@@ -611,10 +611,16 @@ parser. The route adds the query or cached document patient. No inbound assertio
 signature or lifetime is enforced and no inbound token is cached. The feature
 flag is deployment configuration held in `app.state.nir_discovery`.
 
-The initial enabled query contract is **untargeted FindDocuments, LeafClass,
-one NHS patient and Approved status**. Other query types, filters, return types
-and targeted communities are explicitly rejected. Supported query XML is copied
-to NIR unchanged, with new addressing and security. NIR slots, classifications,
+The enabled query path uses the same ITI-38 request model and NHS-number
+validation as GP-only discovery. It accepts additional statuses (including
+DeferredCreation), filters, return types and targeted communities. Patient IDs
+may be plain NHS numbers or composite identifiers, including the Epic test
+assigning authority ending in `.99`; the extracted NHS number must pass its
+checksum. Missing or invalid patient IDs return the existing GP registry errors.
+Query XML is copied to NIR unchanged, with new addressing and security (the
+legacy CrossGatewayQuery wrapper is renamed AdhocQueryRequest). GP discovery
+retains its existing patient-based behavior; NIR handles the forwarded options.
+NIR slots, classifications,
 associations and original retrieval addresses are preserved. Colliding metadata
 XML IDs and their references are renamed together; document unique IDs are not.
 

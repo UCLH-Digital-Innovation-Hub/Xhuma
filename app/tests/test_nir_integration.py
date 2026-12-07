@@ -377,21 +377,104 @@ def test_request_models_escape_addresses_and_exclude_document_content():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["filter", "duplicate_query", "duplicate_slot", "return_type"])
-async def test_query_mismatch_or_unsupported_filters_never_call_sources(integration, failure):
+async def test_duplicate_query_never_calls_sources(integration):
     p = integration
     root = parse_xml(p.incoming)
     adhoc = root.find("s:Body/query:AdhocQueryRequest/rim:AdhocQuery", NS)
-    if failure == "filter":
-        ET.SubElement(adhoc, f"{{{discovery.RIM_NS}}}Slot", name="$XDSDocumentEntryClassCode")
-    elif failure == "duplicate_query":
-        adhoc.getparent().append(deepcopy(adhoc))
-    elif failure == "duplicate_slot":
-        adhoc.append(deepcopy(adhoc[0]))
-    else:
-        root.find("s:Body/query:AdhocQueryRequest/query:ResponseOption", NS).set("returnType", "ObjectRef")
-    with pytest.raises(SoapFault):
+    adhoc.getparent().append(deepcopy(adhoc))
+    with pytest.raises(SoapFault, match="Malformed ITI-38 request"):
         await soap.iti38(request_for(p.app, ET.tostring(root)))
+    p.pds.assert_not_awaited()
+    assert not p.wire
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "epic",
+        "bare_nhs",
+        "filter",
+        "duplicate_slot",
+        "return_type",
+        "targeted",
+        "query_id",
+        "no_status",
+        "legacy_wrapper",
+    ],
+)
+async def test_discovery_accepts_gp_query_variants_and_preserves_nir_query(integration, monkeypatch, variant):
+    p = integration
+    root = parse_xml(p.incoming)
+    query = root.find("s:Body/query:AdhocQueryRequest", NS)
+    adhoc = query.find("rim:AdhocQuery", NS)
+    patient = adhoc.find("rim:Slot[@name='$XDSDocumentEntryPatientId']/rim:ValueList/rim:Value", NS)
+    status = adhoc.find("rim:Slot[@name='$XDSDocumentEntryStatus']", NS)
+    if variant == "epic":
+        patient.text = f"'{PATIENT}^^^&2.16.840.1.113883.2.1.4.1.99&ISO'"
+        ET.SubElement(
+            status.find("rim:ValueList", NS), f"{{{discovery.RIM_NS}}}Value"
+        ).text = "('urn:ihe:iti:2010:StatusType:DeferredCreation')"
+    elif variant == "bare_nhs":
+        patient.text = PATIENT
+    elif variant == "filter":
+        slot = ET.SubElement(adhoc, f"{{{discovery.RIM_NS}}}Slot", name="$XDSDocumentEntryClassCode")
+        values = ET.SubElement(slot, f"{{{discovery.RIM_NS}}}ValueList")
+        ET.SubElement(values, f"{{{discovery.RIM_NS}}}Value").text = "('test-code')"
+    elif variant == "duplicate_slot":
+        adhoc.append(deepcopy(adhoc[0]))
+    elif variant == "return_type":
+        query.find("query:ResponseOption", NS).set("returnType", "ObjectRef")
+    elif variant == "targeted":
+        adhoc.set("home", "urn:oid:1.2.3")
+    elif variant == "query_id":
+        adhoc.set("id", "urn:uuid:synthetic-other-query")
+    elif variant == "no_status":
+        adhoc.remove(status)
+    else:
+        query.tag = f"{{{discovery.XDS_NS}}}CrossGatewayQuery"
+    incoming = ET.tostring(root)
+
+    # Confirm that the same input reaches the existing GP-only response boundary.
+    p.app.state.nir_discovery = None
+    legacy = AsyncMock(return_value="GP-only XML")
+    monkeypatch.setattr(soap, "iti_38_response", legacy)
+    await soap.iti38(request_for(p.app, incoming))
+    assert legacy.await_args.args[1] == PATIENT
+
+    p.app.state.nir_discovery = p.config
+    result = await soap.iti38(request_for(p.app, incoming))
+    assert result.status_code == 200
+    assert len(parse_xml(result.body).findall(".//rim:ExtrinsicObject", NS)) == 2
+    p.pds.assert_awaited_once()
+    assert len(p.wire) == 1
+    outgoing = parse_xml(p.wire[0].content).find("s:Body/query:AdhocQueryRequest", NS)
+
+    # Prefix-independent comparison includes all attributes, text and children.
+    def contents(node):
+        return node.tag, dict(node.attrib), node.text, [contents(child) for child in node]
+
+    query.tag = f"{{{NS['query']}}}AdhocQueryRequest"
+    assert contents(outgoing) == contents(query)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("patient_id", [None, "not-an-nhs-number", "1234567890"])
+async def test_invalid_query_patient_matches_gp_error_without_calling_sources(integration, patient_id):
+    p = integration
+    root = parse_xml(p.incoming)
+    slot = root.find("s:Body/query:AdhocQueryRequest/rim:AdhocQuery/rim:Slot[@name='$XDSDocumentEntryPatientId']", NS)
+    if patient_id is None:
+        slot.getparent().remove(slot)
+    else:
+        slot.find("rim:ValueList/rim:Value", NS).text = patient_id
+    incoming = ET.tostring(root)
+    enabled = await soap.iti38(request_for(p.app, incoming))
+    p.app.state.nir_discovery = None
+    disabled = await soap.iti38(request_for(p.app, incoming))
+    assert enabled.status_code == disabled.status_code == 200
+    assert enabled.body == disabled.body
+    assert b"RegistryError" in enabled.body
     p.pds.assert_not_awaited()
     assert not p.wire
 
