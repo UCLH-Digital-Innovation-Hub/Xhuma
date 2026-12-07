@@ -61,7 +61,6 @@ from .nir_models import NIRDocumentReference, NIRRetrievedDocument
 from .nir_queries import (
     ITI38_ACTION,
     ITI39_ACTION,
-    NHS_NUMBER_ROOT,
     RIM_NS,
     XDS_NS,
     build_iti38_request,
@@ -182,22 +181,14 @@ async def query_gp(context: DiscoveryContext, request: Request, patient: dict, t
     return SourceResult(result.status, entries, list(root.iter(f"{{{RS_NS}}}RegistryError")))
 
 
-async def query_nir(context: DiscoveryContext, config: NIRDiscoveryConfig, query: ET._Element) -> SourceResult:
+async def query_nir(context: DiscoveryContext, config: NIRDiscoveryConfig) -> SourceResult:
     try:
         async with asyncio.timeout(config.client.timeout):
             async with NIRClient(config.client) as client:
-                envelope = parse_xml(build_iti38_request(context.nhs_number, client.endpoint("iti38")))
-                body = envelope.find("s:Body", NS)
-                body.remove(body[0])
-                outgoing_query = deepcopy(query)
-                # Use the resolved patient and the same authority as outgoing SAML.
-                # Preserve the caller's other query options, including statuses.
-                for value in outgoing_query.findall(
-                    "rim:AdhocQuery/rim:Slot[@name='$XDSDocumentEntryPatientId']/rim:ValueList/rim:Value", NS
-                ):
-                    value.text = f"'{context.nhs_number}^^^&{NHS_NUMBER_ROOT}&ISO'"
-                body.append(outgoing_query)
-                signed = sign_outgoing(ET.tostring(envelope), context, config)
+                # NIR discovery always uses our standard patient query and fresh
+                # addressing. Incoming query options belong to the caller's request.
+                envelope = build_iti38_request(context.nhs_number, client.endpoint("iti38"))
+                signed = sign_outgoing(envelope, context, config)
                 raw = await client.send_soap("iti38", signed)
                 check_nir_security(raw, context)
                 root = parse_xml(raw.content)
@@ -280,17 +271,6 @@ async def discover_documents(request: Request, content: bytes, config: NIRDiscov
             return Response(content=data, media_type="application/soap+xml")
         patient_id = match.group(0)
     context = replace(context, nhs_number=patient_id)
-    # Keep the caller's query XML for NIR, including status values and filters.
-    query_name = "AdhocQueryRequest" if soap_request.body.adhoc_query_request is not None else "CrossGatewayQuery"
-    query = next(
-        child
-        for child in context.envelope.find("s:Body", NS)
-        if isinstance(child.tag, str) and ET.QName(child).localname == query_name
-    )
-    if query_name == "CrossGatewayQuery":
-        # The shared request model also accepts the legacy CrossGatewayQuery wrapper.
-        query = deepcopy(query)
-        query.tag = f"{{{NS['query']}}}AdhocQueryRequest"
     patient = await check_patient_access(request, context)
 
     # Both branches start after shared access checks, including on GP cache hits.
@@ -298,7 +278,7 @@ async def discover_documents(request: Request, content: bytes, config: NIRDiscov
     # Always cancel AND await siblings so failed requests leave no detached work.
     tasks = [
         asyncio.create_task(query_gp(context, request, patient, config.client.timeout)),
-        asyncio.create_task(query_nir(context, config, query)),
+        asyncio.create_task(query_nir(context, config)),
     ]
     try:
         gp, nir = await asyncio.gather(*tasks)

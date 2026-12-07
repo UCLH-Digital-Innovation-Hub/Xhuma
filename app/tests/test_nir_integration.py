@@ -405,7 +405,7 @@ async def test_duplicate_query_never_calls_sources(integration):
         "legacy_wrapper",
     ],
 )
-async def test_discovery_accepts_gp_query_variants_and_preserves_nir_query(integration, monkeypatch, variant):
+async def test_discovery_accepts_gp_query_variants_and_builds_standard_nir_query(integration, monkeypatch, variant):
     p = integration
     root = parse_xml(p.incoming)
     query = root.find("s:Body/query:AdhocQueryRequest", NS)
@@ -462,9 +462,17 @@ async def test_discovery_accepts_gp_query_variants_and_preserves_nir_query(integ
     outgoing = parse_xml(p.wire[0].content).find("s:Body/query:AdhocQueryRequest", NS)
     expected_resource = f"{PATIENT}^^^&2.16.840.1.113883.2.1.4.1&ISO"
     patient_path = "rim:AdhocQuery/rim:Slot[@name='$XDSDocumentEntryPatientId']/rim:ValueList/rim:Value"
-    assert [value.text for value in outgoing.findall(patient_path, NS)] == [
-        f"'{expected_resource}'" for _ in query.findall(patient_path, NS)
+    assert [value.text for value in outgoing.findall(patient_path, NS)] == [f"'{expected_resource}'"]
+    outgoing_adhoc = outgoing.find("rim:AdhocQuery", NS)
+    assert outgoing_adhoc.attrib == {"id": "urn:uuid:14d4debf-8f97-4251-9a74-a90016b0af0d"}
+    assert outgoing.find("query:ResponseOption", NS).get("returnType") == "LeafClass"
+    assert [slot.get("name") for slot in outgoing_adhoc.findall("rim:Slot", NS)] == [
+        "$XDSDocumentEntryStatus",
+        "$XDSDocumentEntryPatientId",
     ]
+    assert outgoing_adhoc.xpath(
+        "rim:Slot[@name='$XDSDocumentEntryStatus']/rim:ValueList/rim:Value/text()", namespaces=NS
+    ) == ["('urn:oasis:names:tc:ebxml-regrep:StatusType:Approved')"]
     verified = verify_context(
         p.wire[0].content, p.signing_cert, XHUMA_ISSUER, p.config.client.base_url, datetime.now(UTC)
     )
@@ -474,15 +482,6 @@ async def test_discovery_accepts_gp_query_variants_and_preserves_nir_query(integ
         )
         == expected_resource
     )
-
-    # Prefix-independent comparison includes all attributes, text and children.
-    def contents(node):
-        return node.tag, dict(node.attrib), node.text, [contents(child) for child in node]
-
-    query.tag = f"{{{NS['query']}}}AdhocQueryRequest"
-    for value in query.findall(patient_path, NS):
-        value.text = f"'{expected_resource}'"
-    assert contents(outgoing) == contents(query)
 
 
 @pytest.mark.asyncio
