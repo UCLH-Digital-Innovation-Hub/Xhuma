@@ -617,8 +617,10 @@ DeferredCreation), filters, return types and targeted communities. Patient IDs
 may be plain NHS numbers or composite identifiers, including the Epic test
 assigning authority ending in `.99`; the extracted NHS number must pass its
 checksum. Missing or invalid patient IDs return the existing GP registry errors.
-Query XML is copied to NIR unchanged, with new addressing and security (the
-legacy CrossGatewayQuery wrapper is renamed AdhocQueryRequest). GP discovery
+The outbound NIR query uses the resolved NHS number with assigning authority
+`2.16.840.1.113883.2.1.4.1`, matching the signed SAML resource ID. Other query
+options are preserved, with new addressing and security (the legacy
+CrossGatewayQuery wrapper is renamed AdhocQueryRequest). GP discovery
 retains its existing patient-based behavior; NIR handles the forwarded options.
 NIR slots, classifications,
 associations and original retrieval addresses are preserved. Colliding metadata

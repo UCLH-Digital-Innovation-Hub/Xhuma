@@ -61,6 +61,7 @@ from .nir_models import NIRDocumentReference, NIRRetrievedDocument
 from .nir_queries import (
     ITI38_ACTION,
     ITI39_ACTION,
+    NHS_NUMBER_ROOT,
     RIM_NS,
     XDS_NS,
     build_iti38_request,
@@ -188,7 +189,14 @@ async def query_nir(context: DiscoveryContext, config: NIRDiscoveryConfig, query
                 envelope = parse_xml(build_iti38_request(context.nhs_number, client.endpoint("iti38")))
                 body = envelope.find("s:Body", NS)
                 body.remove(body[0])
-                body.append(deepcopy(query))
+                outgoing_query = deepcopy(query)
+                # Use the resolved patient and the same authority as outgoing SAML.
+                # Preserve the caller's other query options, including statuses.
+                for value in outgoing_query.findall(
+                    "rim:AdhocQuery/rim:Slot[@name='$XDSDocumentEntryPatientId']/rim:ValueList/rim:Value", NS
+                ):
+                    value.text = f"'{context.nhs_number}^^^&{NHS_NUMBER_ROOT}&ISO'"
+                body.append(outgoing_query)
                 signed = sign_outgoing(ET.tostring(envelope), context, config)
                 raw = await client.send_soap("iti38", signed)
                 check_nir_security(raw, context)

@@ -394,6 +394,8 @@ async def test_duplicate_query_never_calls_sources(integration):
     [
         "epic",
         "bare_nhs",
+        "duplicate_patient",
+        "multiple_patient_values",
         "filter",
         "duplicate_slot",
         "return_type",
@@ -417,6 +419,15 @@ async def test_discovery_accepts_gp_query_variants_and_preserves_nir_query(integ
         ).text = "('urn:ihe:iti:2010:StatusType:DeferredCreation')"
     elif variant == "bare_nhs":
         patient.text = PATIENT
+    elif variant in {"duplicate_patient", "multiple_patient_values"}:
+        other_patient = deepcopy(patient)
+        other_patient.text = "'9738345359^^^&2.16.840.1.113883.2.1.4.1.99&ISO'"
+        if variant == "duplicate_patient":
+            other_slot = deepcopy(patient.getparent().getparent())
+            other_slot.find("rim:ValueList/rim:Value", NS).text = other_patient.text
+            adhoc.append(other_slot)
+        else:
+            patient.getparent().append(other_patient)
     elif variant == "filter":
         slot = ET.SubElement(adhoc, f"{{{discovery.RIM_NS}}}Slot", name="$XDSDocumentEntryClassCode")
         values = ET.SubElement(slot, f"{{{discovery.RIM_NS}}}ValueList")
@@ -449,12 +460,28 @@ async def test_discovery_accepts_gp_query_variants_and_preserves_nir_query(integ
     p.pds.assert_awaited_once()
     assert len(p.wire) == 1
     outgoing = parse_xml(p.wire[0].content).find("s:Body/query:AdhocQueryRequest", NS)
+    expected_resource = f"{PATIENT}^^^&2.16.840.1.113883.2.1.4.1&ISO"
+    patient_path = "rim:AdhocQuery/rim:Slot[@name='$XDSDocumentEntryPatientId']/rim:ValueList/rim:Value"
+    assert [value.text for value in outgoing.findall(patient_path, NS)] == [
+        f"'{expected_resource}'" for _ in query.findall(patient_path, NS)
+    ]
+    verified = verify_context(
+        p.wire[0].content, p.signing_cert, XHUMA_ISSUER, p.config.client.base_url, datetime.now(UTC)
+    )
+    assert (
+        verified.findtext(
+            f"saml:AttributeStatement/saml:Attribute[@Name='{RESOURCE}']/saml:AttributeValue", namespaces=NS
+        )
+        == expected_resource
+    )
 
     # Prefix-independent comparison includes all attributes, text and children.
     def contents(node):
         return node.tag, dict(node.attrib), node.text, [contents(child) for child in node]
 
     query.tag = f"{{{NS['query']}}}AdhocQueryRequest"
+    for value in query.findall(patient_path, NS):
+        value.text = f"'{expected_resource}'"
     assert contents(outgoing) == contents(query)
 
 
