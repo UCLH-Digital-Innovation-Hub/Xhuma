@@ -21,10 +21,11 @@ import xmltodict
 from defusedxml.common import DefusedXmlException
 from fastapi import Request, Response
 from lxml import etree as ET
+from pydantic import ValidationError
 
 from app.audit.audit import attempt_audit
 from app.audit.models import AuditOutcome
-from app.ccda.helpers import validateNHSnumber
+from app.ccda.helpers import clean_soap, validateNHSnumber
 from app.gpconnect_stages.patient import validate_patient
 from app.gpconnect_stages.types import DiagnosticStep
 from app.nir.client import NIRClient
@@ -38,6 +39,7 @@ from .models import (
     XDS_FAILURE_STATUS,
     XDS_SUCCESS_STATUS,
     AdhocQueryResponse,
+    ITI38Request,
     ITI38ResponseBody,
     ITI39DocumentResponse,
     ITI39RegistryErrorList,
@@ -59,7 +61,6 @@ from .nir_models import NIRDocumentReference, NIRRetrievedDocument
 from .nir_queries import (
     ITI38_ACTION,
     ITI39_ACTION,
-    NHS_NUMBER_ROOT,
     RIM_NS,
     XDS_NS,
     build_iti38_request,
@@ -67,7 +68,7 @@ from .nir_queries import (
 )
 from .nir_responses import DOCUMENT_UNIQUE_ID_SCHEME, RS_NS, _unpack_mtom, parse_retrieve_response
 from .responses.constants import COMMUNITY_ID, REGISTRY_ID
-from .responses.iti_38 import query_gp_documents
+from .responses.iti_38 import iti_38_error, query_gp_documents
 from .responses.iti_39 import deliver_iti39_response
 
 PARTIAL = "urn:ihe:iti:2007:ResponseStatusType:PartialSuccess"
@@ -180,15 +181,14 @@ async def query_gp(context: DiscoveryContext, request: Request, patient: dict, t
     return SourceResult(result.status, entries, list(root.iter(f"{{{RS_NS}}}RegistryError")))
 
 
-async def query_nir(context: DiscoveryContext, config: NIRDiscoveryConfig, query: ET._Element) -> SourceResult:
+async def query_nir(context: DiscoveryContext, config: NIRDiscoveryConfig) -> SourceResult:
     try:
         async with asyncio.timeout(config.client.timeout):
             async with NIRClient(config.client) as client:
-                envelope = parse_xml(build_iti38_request(context.nhs_number, client.endpoint("iti38")))
-                body = envelope.find("s:Body", NS)
-                body.remove(body[0])
-                body.append(deepcopy(query))
-                signed = sign_outgoing(ET.tostring(envelope), context, config)
+                # NIR discovery always uses our standard patient query and fresh
+                # addressing. Incoming query options belong to the caller's request.
+                envelope = build_iti38_request(context.nhs_number, client.endpoint("iti38"))
+                signed = sign_outgoing(envelope, context, config)
                 raw = await client.send_soap("iti38", signed)
                 check_nir_security(raw, context)
                 root = parse_xml(raw.content)
@@ -247,44 +247,30 @@ async def query_nir(context: DiscoveryContext, config: NIRDiscoveryConfig, query
 
 async def discover_documents(request: Request, content: bytes, config: NIRDiscoveryConfig) -> Response:
     context = read_context(content)
-    # Start with the existing, explicitly supported FindDocuments contract.
-    # Reject unsupported filters instead of silently broadening the GP query.
-    # The accepted query is copied intact to NIR; only addressing/security change.
-    bodies = context.envelope.find("s:Body", NS)
-    query = bodies.find("query:AdhocQueryRequest", NS)
-    if len(bodies) != 1 or query is None:
-        raise SoapFault("Expected one AdhocQueryRequest", message_id=context.message_id)
-    adhoc = query.find("rim:AdhocQuery", NS)
-    option = query.find("query:ResponseOption", NS)
-    if (
-        len(query) != 2
-        or len(query.findall("rim:AdhocQuery", NS)) != 1
-        or len(query.findall("query:ResponseOption", NS)) != 1
-        or adhoc is None
-        or adhoc.get("id") != "urn:uuid:14d4debf-8f97-4251-9a74-a90016b0af0d"
-        or option is None
-        or option.get("returnType") != "LeafClass"
-        or adhoc.get("home")
-    ):
-        raise SoapFault(
-            "NIR integration supports untargeted FindDocuments with LeafClass", message_id=context.message_id
+    # Match the GP-only route's model and patient-number validation. Statuses,
+    # assigning authorities and other query options are not extra inbound gates.
+    try:
+        soap_request = ITI38Request.model_validate(clean_soap(content))
+    except ValidationError:
+        raise SoapFault("Malformed ITI-38 request", message_id=context.message_id) from None
+    adhoc = soap_request.body.query
+    if adhoc is None:
+        raise SoapFault("Missing ITI-38 AdhocQuery", message_id=context.message_id)
+    patient_id = adhoc.slot_value("$XDSDocumentEntryPatientId")
+    if not patient_id:
+        data = await iti_38_error(
+            context.message_id or adhoc.query_id,
+            "Required parameter $XDSDocumentEntryPatientId is missing",
+            error_code="XDSStoredQueryMissingParam",
         )
-    slots = adhoc.findall("rim:Slot", NS)
-    values = {slot.get("name"): slot.xpath("rim:ValueList/rim:Value/text()", namespaces=NS) for slot in slots}
-    if (
-        len(adhoc) != len(slots)
-        or len(values) != len(slots)
-        or set(values) != {"$XDSDocumentEntryPatientId", "$XDSDocumentEntryStatus"}
-        or len(values["$XDSDocumentEntryPatientId"]) != 1
-        or values["$XDSDocumentEntryStatus"] != ["('urn:oasis:names:tc:ebxml-regrep:StatusType:Approved')"]
-    ):
-        raise SoapFault("Unsupported query filters", message_id=context.message_id)
-    match = re.fullmatch(
-        r"'(\d{10})\^\^\^&" + re.escape(NHS_NUMBER_ROOT) + r"&ISO'", values["$XDSDocumentEntryPatientId"][0]
-    )
-    if match is None or not validateNHSnumber(match.group(1)):
-        raise SoapFault("Invalid NHS patient identifier", message_id=context.message_id)
-    context = replace(context, nhs_number=match.group(1))
+        return Response(content=data, media_type="application/soap+xml")
+    if not validateNHSnumber(patient_id):
+        match = re.search(r"[0-9]{10}", patient_id)
+        if match is None or not validateNHSnumber(match.group(0)):
+            data = await iti_38_error(context.message_id or adhoc.query_id, "Invalid NHS number format in request")
+            return Response(content=data, media_type="application/soap+xml")
+        patient_id = match.group(0)
+    context = replace(context, nhs_number=patient_id)
     patient = await check_patient_access(request, context)
 
     # Both branches start after shared access checks, including on GP cache hits.
@@ -292,7 +278,7 @@ async def discover_documents(request: Request, content: bytes, config: NIRDiscov
     # Always cancel AND await siblings so failed requests leave no detached work.
     tasks = [
         asyncio.create_task(query_gp(context, request, patient, config.client.timeout)),
-        asyncio.create_task(query_nir(context, config, query)),
+        asyncio.create_task(query_nir(context, config)),
     ]
     try:
         gp, nir = await asyncio.gather(*tasks)
@@ -522,8 +508,6 @@ async def retrieve_documents(request: Request, content: bytes, config: NIRDiscov
     ) + f"--{boundary}--\r\n".encode("ascii")
     # Reuse the established audited synchronous/asynchronous delivery boundary.
     # Its ReplyTo allowlist applies to the combined response too.
-    from app.ccda.helpers import clean_soap
-
     soap_request = ITI39Request.model_validate(clean_soap(content))
     return await deliver_iti39_response(
         request,
