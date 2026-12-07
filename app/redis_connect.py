@@ -159,9 +159,9 @@ class RedisClient:
         """Check if a key exists."""
         return bool(await self._client.exists(key))
 
-    def pipeline(self):
+    def pipeline(self, *, transaction: bool = True):
         """Queue commands synchronously; use async with and await pipeline.execute()."""
-        return self._client.pipeline()
+        return self._client.pipeline(transaction=transaction)
 
     async def get_cache_info(self) -> dict:
         """Get cache statistics and memory usage."""
