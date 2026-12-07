@@ -20,6 +20,11 @@ require_mtls             = "true"
 external_relay_url       = ""
 external_relay_client_id = "client1"
 
+# NIR uses the public sandbox, independently of GP Connect's int environment.
+# Provision the three nir-* secrets in xhuma-app-play-kv before deploying this change.
+nir_discovery_enabled = true
+nir_env               = "sandbox"
+
 # dm+d Cache Warmer (Manual infrastructure in Play only; scheduler remains disabled)
 dmd_cache_warm_enabled     = true
 dmd_cache_schedule_enabled = false

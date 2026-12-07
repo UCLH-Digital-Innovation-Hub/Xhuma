@@ -699,25 +699,13 @@ jobs:
           echo "Querying updated Key Vault reference statuses..."
           az rest --method get --uri "https://management.azure.com$APP_RESOURCE_ID/config/configreferences/appsettings?api-version=2022-03-01" > kv_refs.json
 
-          echo "Validating SHARED Key Vault references..."
-
-          FAILED_REFS=$(jq -r \
-            --arg shared "$SHARED_KV_NAME" \
-            '
-            .value[]
-            | select((.properties.vaultName // "" | ascii_downcase) == ($shared | ascii_downcase))
-            | select(.properties.status != "Resolved")
-            | .name
-            ' kv_refs.json)
-
-          if [ -n "$FAILED_REFS" ]; then
-             # Format newlines for GitHub actions warning
-             FORMATTED=$(echo "$FAILED_REFS" | tr '\n' ',' | sed 's/,$//')
-             echo "::error::The following shared Key Vault references failed to resolve: $FORMATTED"
-             exit 1
-          fi
-
-          echo "All required shared Key Vault references are Resolved."
+          # Query only the feature flag; do not print other app settings or secret values.
+          NIR_ENABLED=$(az webapp config appsettings list \
+            --resource-group "${{ matrix.target.resource_group }}" \
+            --name "${{ matrix.target.app_service_name }}" \
+            --query "[?name=='NIR_DISCOVERY_ENABLED'].value | [0]" -o tsv)
+          python scripts/deploy/validate_kv_refs.py kv_refs.json \
+            --shared-vault "$SHARED_KV_NAME" --nir-enabled "${NIR_ENABLED:-false}"
 
       - name: Cleanup Ephemeral Shared Config
         if: always()
