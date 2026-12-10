@@ -10,7 +10,7 @@ from fhirclient.models import list as fhirlist
 from app.gp_connect_config import get_gp_connect_inclusions
 from app.telemetry import measure
 
-from .clinical_dates import clinical_item_date, newest_first_date_key, problem_sort_key
+from .clinical_dates import allergy_sort_key, clinical_item_date, newest_first_date_key, problem_sort_key
 from .demographics import managing_organization_label
 from .entries import allergy, immunization_entry, medication, observation_entry, problem
 from .entries.investigation_grouping import build_investigation_graph
@@ -284,6 +284,8 @@ async def convert_bundle(bundle: bundle.Bundle, index: dict) -> dict:
                 # Sort a local copy before conversion so entries and rows stay paired.
                 if list.title == "Problems":
                     references.sort(key=problem_sort_key, reverse=True)
+                elif list.title == "Allergies and adverse reactions":
+                    references.sort(key=allergy_sort_key, reverse=True)
                 else:
                     references.sort(key=lambda item: newest_first_date_key(clinical_item_date(item)), reverse=True)
                 headers = create_headers(list.title)

@@ -26,7 +26,7 @@ def build_gp_connect_parameters(inclusions: dict) -> list[dict]:
         parameters.append(
             {
                 "name": "includeAllergies",
-                "part": [{"name": "includeResolvedAllergies", "valueBoolean": False}],
+                "part": [{"name": "includeResolvedAllergies", "valueBoolean": True}],
             }
         )
 
