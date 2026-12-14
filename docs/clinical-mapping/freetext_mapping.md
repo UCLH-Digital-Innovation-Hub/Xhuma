@@ -7,17 +7,23 @@ existing C-CDA medication converter and dm+d processing.
 
 ## Canonical source
 
-The **Mapping Table file - FT to Bucket to FHIR.csv** received on **6 October**
-from the NHS England Digital Medicines Team is the authority for this mapping. The unchanged file is retained in
-[`scripts/data/nhs_dosage`](../../scripts/data/nhs_dosage/).
-Its columns contain the dosage text, a bucket label, and the corresponding FHIR
-JSON. The FHIR JSON is taken directly from the source; bucket labels are retained
-for traceability and are not used to calculate or infer dosage information.
+The **mapping v1.0** file supplied on **14 December 2026** is the authority
+for this mapping. The unchanged CSV (including its UTF-8 BOM and CRLF line
+endings) is retained at
+[`scripts/data/nhs_dosage/mapping v1.0`](../../scripts/data/nhs_dosage/mapping%20v1.0).
+Its columns are `dosage` and `fhir_json`. The FHIR JSON is taken directly from
+the source; this version has no bucket labels.
+
+It supersedes **Mapping Table file - FT to Bucket to FHIR.csv**, received on
+6 October from the NHS England Digital Medicines Team, which remains in the
+source directory for historical reference and is not used by the builder.
+Compared with that source, v1.0 adds 9 normalized keys, removes 129, and changes
+the structured FHIR for 587 retained keys.
 
 The accepted source SHA-256 is:
 
 ```text
-3316f2f9134c605c00636171aa05fd066fe24aca08229ee6327fd07c4aebc54c
+eda538e74baf86c1e1587f09455393ffb6315958f7472b868398374d778e7225
 ```
 
 [`scripts/build_dosage_mapping.py`](../../scripts/build_dosage_mapping.py) checks
@@ -38,13 +44,13 @@ pinned checksum:
 
 ```bash
 python scripts/build_dosage_mapping.py \
-  "/path/to/Mapping Table file - FT to Bucket to FHIR.csv"
+  "/path/to/mapping v1.0"
 ```
 
-The builder consolidates **45,902 source rows into 1,693 lookup keys** and writes
+The builder consolidates **44,214 source rows into 1,573 lookup keys** and writes
 [`dosage_mapping.json`](../../app/ccda/data/dosage_mapping.json) and
 [`dosage_provenance.json`](../../app/ccda/data/dosage_provenance.json). Provenance
-records the source filename, checksums, row counts, and normalization rules.
+records the source filename, version, receipt date, checksums, row counts, and normalization rules.
 Conflicting mappings for the same normalized key cause the build to fail.
 
 These files are generated artifacts and must not be edited by hand. Changes to
@@ -119,8 +125,8 @@ python -m pytest -q app/tests/test_dosage_lookup.py app/tests/test_meds.py \
   app/tests/test_ccda_html_validation.py
 ```
 
-The tests compare every source row's complete parsed FHIR JSON and bucket with
-the generated lookup, check all 1,693 templates against the application's STU3
+The tests compare every source row's complete parsed FHIR JSON with
+the generated lookup, check all 1,573 templates against the application's STU3
 FHIR client, and verify reproducible generation, checksum rejection,
 immutability, structured-dosage precedence, and conversion through dm+d.
 

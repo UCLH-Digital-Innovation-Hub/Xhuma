@@ -25,8 +25,8 @@ from scripts.build_dosage_mapping import DEFAULT_OUTPUT, DEFAULT_SOURCE, SOURCE_
 def test_rebuild_is_reproducible_from_canonical_source(tmp_path):
     assert hashlib.sha256(DEFAULT_SOURCE.read_bytes()).hexdigest() == SOURCE_SHA256
     provenance = consolidate(DEFAULT_SOURCE, tmp_path)
-    assert provenance["source_rows"] == 45902
-    assert provenance["consolidated_rows"] == 1693
+    assert provenance["source_rows"] == 44214
+    assert provenance["consolidated_rows"] == 1573
     for name in ("dosage_mapping.json", "dosage_provenance.json"):
         assert (tmp_path / name).read_bytes() == (DEFAULT_OUTPUT / name).read_bytes()
 
@@ -44,7 +44,7 @@ def test_modified_source_is_rejected_without_touching_outputs(tmp_path):
     assert not (output / "dosage_provenance.json").exists()
 
 
-def test_every_source_row_retains_its_complete_fhir_and_bucket():
+def test_every_source_row_retains_its_complete_fhir():
     generated = json.loads((DEFAULT_OUTPUT / "dosage_mapping.json").read_bytes())
     validated = set()
     with DEFAULT_SOURCE.open(encoding="utf-8-sig", newline="") as stream:
@@ -52,12 +52,12 @@ def test_every_source_row_retains_its_complete_fhir_and_bucket():
             expected = json.loads(row["fhir_json"])
             assert dosage_lookup.lookup_dosage(row["dosage"]) == expected
             key = dosage_lookup.normalize_dosage(row["dosage"])
-            assert generated[key]["buckets"] == row["buckets"]
+            assert generated[key] == {"fhir": {**expected, "text": key}}
             if key not in validated:
                 # All templates must be accepted by the application's STU3 client.
                 Dosage(expected)
                 validated.add(key)
-    assert len(validated) == len(generated) == 1693
+    assert len(validated) == len(generated) == 1573
 
 
 def test_lookup_preserves_text_is_isolated_and_does_not_reload(monkeypatch):

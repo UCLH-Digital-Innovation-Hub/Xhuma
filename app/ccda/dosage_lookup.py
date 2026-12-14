@@ -11,7 +11,7 @@ from types import MappingProxyType
 
 from fhirclient.models.dosage import Dosage
 
-MAPPING_SHA256 = "140e2fa36fd0f02497af48b34b7568b38f75748c4021e9c9e9969f0e475275d3"
+MAPPING_SHA256 = "3700be2fa43fa0b6665e98eb5b32233f5f8f3e4faf5ebc3e9efac5ebd870ac29"
 
 
 def normalize_dosage(text: str) -> str:
