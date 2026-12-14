@@ -88,9 +88,9 @@ flowchart TD
 
 ## Integration into the C-CDA Allergies section
 
-### Active allergies
+### Current and historical allergies
 
-The GP Connect request sets `includeResolvedAllergies=false`. Current clinical validation is therefore scoped to active allergies. Xhuma converts the returned entries and displays their supplied statuses; it does not independently decide that an entry is resolved from its free text. Some test records described as resolved in the packs are returned by suppliers as active, which needs to be highlighted during validation.
+The GP Connect request sets `includeResolvedAllergies=true`. Xhuma converts all referenced entries in the returned allergy list and displays their supplied statuses; it does not independently decide that an entry is resolved from its free text. The original supplier test-pack fixtures were fetched with `includeResolvedAllergies=false` and contain only active AllergyIntolerance statuses. Some records described as resolved in their notes are nevertheless marked active by suppliers. Synthetic resolved-allergy regression coverage does not replace supplier clinical validation of the expanded request.
 
 ### Display and dates
 
@@ -105,9 +105,9 @@ The table has six columns:
 | Severity | Supplied reaction severities |
 | Notes | Source notes, transfer-degraded allergy text where applicable, and the asserter when available |
 
-Entries are ordered by onset date, oldest first. An onset period uses its start. Equal dates retain source order; entries without sortable onset dates appear last. Assertion dates are never substituted for missing onset dates. This ordering is explicitly commented in the converter.
+Entries are grouped as active first; unknown, missing or other statuses (including Observation fallbacks) next; and inactive/resolved last. Uncertain statuses are not assumed historical, and no status is discarded. Within each group, ordering is newest first using onset date/time, onset-period start, then assertion date as a sorting fallback. Observation fallbacks use their own effective date. Equal dates retain source List order; undated entries appear last within their group, also in source order. Assertion dates never substitute for missing onset in structured CDA.
 
-Partial dates retain their supplied precision. Structured timestamps retain time and timezone where supplied, while narrative dates omit the time. Age, range and free-text onsets are displayed when present but are not turned into invented calendar dates. An onset period's end is a boundary on onset, not a resolution date.
+Partial dates retain their supplied precision. Structured timestamps retain time and timezone where supplied, while narrative dates omit the time. Age, range and free-text onsets are displayed when present but are not turned into invented calendar dates. An onset period's end is a boundary on onset, not a resolution date. No allergy resolution field or extension was found in the captured supplier fixtures. One linked Condition supplies `abatementDateTime` while its AllergyIntolerance remains active; that problem-header date is not treated as allergy resolution. Resolved allergies retain the existing unknown resolution endpoint in structured CDA.
 
 ### Structured information
 

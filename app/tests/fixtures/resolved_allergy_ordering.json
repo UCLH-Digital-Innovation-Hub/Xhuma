@@ -1,0 +1,109 @@
+{
+  "description": "Hand-authored synthetic STU3 test resources, not a captured supplier response. Names, identifiers, notes and clinical histories are fictional. Resource order represents deliberately shuffled GP Connect List order; bundle scaffolding is supplied by bundle_for.",
+  "resources": [
+    {
+      "resourceType": "AllergyIntolerance", "id": "resolved-old",
+      "patient": {"reference": "Patient/1"}, "clinicalStatus": "resolved", "verificationStatus": "confirmed",
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "387458008", "display": "Aspirin"}]},
+      "onsetDateTime": "2018-01-01"
+    },
+    {
+      "resourceType": "AllergyIntolerance", "id": "resolved-period",
+      "patient": {"reference": "Patient/1"},
+      "clinicalStatus": "resolved", "verificationStatus": "confirmed", "criticality": "low", "type": "allergy", "category": ["medication"],
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "387207008", "display": "Ibuprofen"}]},
+      "onsetPeriod": {"start": "2025-01-01", "end": "2025-02-01"}, "assertedDate": "2025-03-01",
+      "identifier": [{"system": "https://example.invalid/synthetic/allergies", "value": "synthetic-resolved-period"}],
+      "recorder": {"reference": "Practitioner/synthetic-recorder"},
+      "note": [{"text": "Synthetic history: historical reaction reviewed; marked resolved. Resolution date not supplied."}],
+      "reaction": [{"manifestation": [{"coding": [{"system": "http://snomed.info/sct", "code": "271807003", "display": "Rash"}]}], "severity": "mild"}]
+    },
+    {
+      "resourceType": "AllergyIntolerance", "id": "active-undated-first",
+      "patient": {"reference": "Patient/1"}, "clinicalStatus": "active", "verificationStatus": "unconfirmed",
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "762952008", "display": "Peanut"}]},
+      "onsetString": "Childhood (synthetic history)"
+    },
+    {
+      "resourceType": "AllergyIntolerance", "id": "active-old",
+      "patient": {"reference": "Patient/1"}, "clinicalStatus": "active", "verificationStatus": "confirmed", "type": "allergy", "category": ["medication"],
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "373270004", "display": "Penicillin"}]},
+      "onsetDateTime": "2010-01-01", "assertedDate": "2026-01-01"
+    },
+    {
+      "resourceType": "AllergyIntolerance", "id": "resolved-undated-first",
+      "patient": {"reference": "Patient/1"}, "clinicalStatus": "resolved", "verificationStatus": "confirmed",
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "387458008", "display": "Aspirin"}]},
+      "onsetPeriod": {"end": "2026-06-01"}
+    },
+    {
+      "resourceType": "AllergyIntolerance", "id": "active-tie-first",
+      "patient": {"reference": "Patient/1"}, "clinicalStatus": "active", "verificationStatus": "confirmed",
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "387494007", "display": "Codeine"}]},
+      "onsetDateTime": "2020-01-01"
+    },
+    {
+      "resourceType": "AllergyIntolerance", "id": "missing-status",
+      "patient": {"reference": "Patient/1"}, "verificationStatus": "unconfirmed",
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "387517004", "display": "Paracetamol"}]},
+      "onsetDateTime": "2026-01-01"
+    },
+    {
+      "resourceType": "AllergyIntolerance", "id": "inactive-newest",
+      "patient": {"reference": "Patient/1"}, "clinicalStatus": "inactive", "verificationStatus": "confirmed",
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "372687004", "display": "Amoxicillin"}]},
+      "onsetDateTime": "2026-02-01"
+    },
+    {
+      "resourceType": "AllergyIntolerance", "id": "active-tie-second",
+      "patient": {"reference": "Patient/1"}, "clinicalStatus": "active", "verificationStatus": "confirmed",
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "387544009", "display": "Diclofenac"}]},
+      "onsetPeriod": {"start": "2020-01-01", "end": "2026-01-01"}
+    },
+    {
+      "resourceType": "Observation", "id": "allergy-observation",
+      "subject": {"reference": "Patient/1"}, "status": "final",
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "271807003", "display": "Rash"}]},
+      "effectiveDateTime": "2025-06-01", "issued": "2026-06-01T12:00:00Z"
+    },
+    {
+      "resourceType": "AllergyIntolerance", "id": "resolved-tie-second",
+      "patient": {"reference": "Patient/1"}, "clinicalStatus": "resolved", "verificationStatus": "confirmed",
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "387471006", "display": "Erythromycin"}]},
+      "onsetDateTime": "2025-01-01"
+    },
+    {
+      "resourceType": "AllergyIntolerance", "id": "active-asserted-only",
+      "patient": {"reference": "Patient/1"}, "clinicalStatus": "active", "verificationStatus": "unconfirmed",
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "372665008", "display": "Morphine"}]},
+      "assertedDate": "2021-01-01"
+    },
+    {
+      "resourceType": "AllergyIntolerance", "id": "active-undated-last",
+      "patient": {"reference": "Patient/1"}, "clinicalStatus": "active", "verificationStatus": "unconfirmed",
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "111088007", "display": "Latex"}]},
+      "lastOccurrence": "2026-07-01"
+    },
+    {
+      "resourceType": "AllergyIntolerance", "id": "resolved-undated-last",
+      "patient": {"reference": "Patient/1"}, "clinicalStatus": "resolved", "verificationStatus": "confirmed",
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "387173000", "display": "Lidocaine"}]}
+    }
+  ],
+  "extras": [
+    {"resourceType": "Practitioner", "id": "synthetic-recorder", "name": [{"given": ["Synthetic"], "family": "Recorder", "prefix": ["Dr"]}]}
+  ],
+  "no_known_allergy": [
+    {
+      "resourceType": "AllergyIntolerance", "id": "no-known-allergy",
+      "patient": {"reference": "Patient/1"}, "clinicalStatus": "active", "verificationStatus": "confirmed",
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "716186003", "display": "No known allergy"}]},
+      "assertedDate": "2019-01-01"
+    },
+    {
+      "resourceType": "Observation", "id": "no-known-observation", "status": "final", "subject": {"reference": "Patient/1"},
+      "code": {"coding": [{"system": "http://snomed.info/sct", "code": "716186003", "display": "No known allergy"}]},
+      "effectiveDateTime": "2019-01-01"
+    }
+  ]
+}

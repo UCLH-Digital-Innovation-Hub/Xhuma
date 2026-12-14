@@ -32,7 +32,7 @@ From the repository root:
 .venv/bin/python scripts/update_allergy_fixtures.py --domain allergies --org-asid 200000002574
 ```
 
-The script reads `.env` without overriding existing environment variables. Configure `API_KEY`, `ORG_CODE`, `ORG_ASID` (or the CLI argument) and `KID`, plus the usual JWT signing key and NHS TLS certificates under `keys/`. It always uses the integration environment and direct TLS, with `--domain allergies` requesting active allergies and excluding other domains. Without a domain argument it selects all test-pack domains. The ASID above worked for the original retrieval.
+The script reads `.env` without overriding existing environment variables. Configure `API_KEY`, `ORG_CODE`, `ORG_ASID` (or the CLI argument) and `KID`, plus the usual JWT signing key and NHS TLS certificates under `keys/`. It always uses the integration environment and direct TLS, with `--domain allergies` now requesting current and resolved allergies (`includeResolvedAllergies=true`) and excluding other domains. The original snapshot above used `false` and has not been refreshed. Without a domain argument it selects all test-pack domains. The ASID above worked for the original retrieval.
 
 Redis and the migrated audit database must be reachable using the application's normal settings. `DATABASE_URL` can override the `POSTGRES_*` settings, for example when a local database does not use SSL. The script uses the shared implementation behind `gpconnect`, retains audit persistence and CCDA conversion, and caches the resulting documents normally. It does not start services or apply database migrations. The audit caller defaults to the local username; use `--subject` to supply the appropriate caller identity.
 

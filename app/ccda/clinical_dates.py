@@ -38,6 +38,17 @@ def problem_sort_key(entry) -> tuple[int, tuple[bool, datetime]]:
     return priority, newest_first_date_key(clinical_item_date(entry))
 
 
+def allergy_sort_key(entry) -> tuple[int, tuple[bool, datetime]]:
+    """Use with reverse=True: active, uncertain, then inactive/resolved.
+
+    Unknown statuses and Observation fallbacks are not assumed historical.
+    Within each group retain allergy date selection and stable ties/unknowns.
+    """
+    status = (entry.clinicalStatus or "").casefold() if entry.resource_type == "AllergyIntolerance" else ""
+    priority = {"active": 2, "inactive": 0, "resolved": 0}.get(status, 1)
+    return priority, newest_first_date_key(clinical_item_date(entry))
+
+
 def clinical_item_date(entry) -> FHIRDate | None:
     """Select each non-investigation item's existing clinical/display date.
 
