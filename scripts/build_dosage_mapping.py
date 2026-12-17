@@ -1,4 +1,4 @@
-"""Build the dosage lookup only from the unchanged CSV received on 6 October.
+"""Build the dosage lookup only from the unchanged mapping v1.0 CSV.
 
 The CSV is canonical. Never edit the generated mapping or infer FHIR from buckets.
 This script uses only the standard library and does not import the application.
@@ -11,9 +11,9 @@ import io
 import json
 from pathlib import Path
 
-SOURCE_SHA256 = "3316f2f9134c605c00636171aa05fd066fe24aca08229ee6327fd07c4aebc54c"
+SOURCE_SHA256 = "eda538e74baf86c1e1587f09455393ffb6315958f7472b868398374d778e7225"
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SOURCE = ROOT / "scripts/data/nhs_dosage/Mapping Table file - FT to Bucket to FHIR.csv"
+DEFAULT_SOURCE = ROOT / "scripts/data/nhs_dosage/mapping v1.0"
 DEFAULT_OUTPUT = ROOT / "app/ccda/data"
 
 
@@ -25,8 +25,8 @@ def consolidate(source: Path, output: Path) -> dict:
         raise ValueError(f"Source SHA-256 mismatch: expected {SOURCE_SHA256}, got {digest}")
 
     reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""))
-    if reader.fieldnames != ["dosage", "buckets", "fhir_json"]:
-        raise ValueError("Expected dosage,buckets,fhir_json columns")
+    if reader.fieldnames != ["dosage", "fhir_json"]:
+        raise ValueError("Expected dosage,fhir_json columns")
     mappings = {}
     count = 0
     for line, row in enumerate(reader, start=2):
@@ -39,9 +39,9 @@ def consolidate(source: Path, output: Path) -> dict:
         fhir = json.loads(row["fhir_json"])
         if not isinstance(fhir, dict) or fhir.get("text") != row["dosage"]:
             raise ValueError(f"Invalid FHIR dosage in record {line}")
-        # Only text is normalized; all other FHIR values and bucket labels are canonical.
+        # Only text is normalized; all other FHIR values are canonical.
         fhir["text"] = key
-        value = {"buckets": row["buckets"], "fhir": fhir}
+        value = {"fhir": fhir}
         if key in mappings and mappings[key] != value:
             raise ValueError(f"Conflicting mappings for {key!r} in record {line}")
         mappings[key] = value
@@ -51,7 +51,8 @@ def consolidate(source: Path, output: Path) -> dict:
     generated = (json.dumps(mappings, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
     metadata = {
         "source_filename": source.name,
-        "source_received": "6 October",
+        "source_version": "1.0",
+        "source_received": "2026-12-14",
         "source_sha256": digest,
         "source_rows": count,
         "consolidated_rows": len(mappings),
