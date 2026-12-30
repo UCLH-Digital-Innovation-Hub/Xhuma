@@ -52,7 +52,7 @@ def test_build_gp_connect_parameters():
     assert parameters == [
         {
             "name": "includeAllergies",
-            "part": [{"name": "includeResolvedAllergies", "valueBoolean": True}],
+            "part": [{"name": "includeResolvedAllergies", "valueBoolean": False}],
         },
         {
             "name": "includeMedication",
