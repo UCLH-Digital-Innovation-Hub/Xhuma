@@ -63,11 +63,11 @@ def assert_order_and_retention(section, resources, expected):
 
 
 @pytest.mark.parametrize("inclusions", [{}, {"include_allergies": True}])
-def test_request_includes_resolved_allergies(inclusions):
+def test_request_temporarily_excludes_resolved_allergies(inclusions):
     parameters = build_gp_connect_parameters(inclusions)
     allergies = [p for p in parameters if p["name"] == "includeAllergies"]
     assert allergies == [
-        {"name": "includeAllergies", "part": [{"name": "includeResolvedAllergies", "valueBoolean": True}]}
+        {"name": "includeAllergies", "part": [{"name": "includeResolvedAllergies", "valueBoolean": False}]}
     ]
 
 
